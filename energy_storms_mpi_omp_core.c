@@ -34,7 +34,7 @@ static void update( float *local_layer, int layer_size, int k, int local_pos, fl
 
     /* 5. Do not add if its absolute value is lower than the threshold */
     if ( energy_k >= THRESHOLD / layer_size || energy_k <= -THRESHOLD / layer_size )
-    #pragma omp atomic 
+    // #pragma omp atomic 
         local_layer[k] = local_layer[k] + energy_k;
 }
 
@@ -86,8 +86,8 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
     if ( rank < (remainder) ) local_layer_size += 1;
 
     /* 3. Allocate memory for the local_layer and initialize to zero */
-    float *local_layer = (float *)malloc( sizeof(float) * ( local_layer_size + 2) );
-    float *local_layer_copy = (float *)malloc( sizeof(float) * ( local_layer_size + 2) );
+    float *local_layer = (float *)malloc( sizeof(float) * ( local_layer_size + 2 ) );
+    float *local_layer_copy = (float *)malloc( sizeof(float) * ( local_layer_size + 2 ) );
     if ( local_layer == NULL || local_layer_copy == NULL ) {
         fprintf(stderr,"Error: Allocating the local_layer memory\n");
         exit( EXIT_FAILURE );
@@ -104,37 +104,47 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
     }
     int local_end = local_start + local_layer_size;
     Particle* sorted_particles = NULL;
+
+    Particle max_particle;
+    #pragma omp declare reduction(max_wave : Particle : \
+        omp_out = (omp_in.energy > omp_out.energy) ? omp_in : omp_out) \
+        initializer(omp_priv = {-1.0f, -1})
+    
     #pragma omp parallel private(i,j,k)
     {
+        int num_threads = omp_get_num_threads();
+        int thread_id = omp_get_thread_num();
         for( i=0; i<num_storms; i++ ) {
             /* 4.1. Add impacts energies to local_layer cells */
             /* For each particle */
-            #pragma omp single 
+            #pragma omp single nowait
             {
-                sorted_particles = (Particle *)malloc(sizeof(Particle) * storms[i].size);
+                max_particle.energy = -1.0f;
+                max_particle.position = -1;
+                //sorted_particles = (Particle *)malloc(sizeof(Particle) * storms[i].size);
             }
+            /*
             #pragma omp for
             for ( int p = 0; p<storms[i].size; p++) {
                 sorted_particles[p].energy = (float)storms[i].posval[p*2+1] * 1000;
                 sorted_particles[p].position = storms[i].posval[p*2];
             }
-            /*#pragma omp single 
+            #pragma omp single 
             {
                 qsort(sorted_particles, storms[i].size, sizeof(Particle), compare_particles);
             }*/
-            
             for( j=0; j<storms[i].size; j++ ) {
                 /* Get impact energy (expressed in thousandths) */
-                float energy = (float)sorted_particles[j].energy;
-                float energy_layer = energy / layer_size;
+                float energy = /*(float)sorted_particles[j].energy;*/ (float)storms[i].posval[j*2+1] * 1000;
+                float energy_layer = energy / layer_size; 
                 /* Get impact position */
-                int global_position = sorted_particles[j].position;
-                int radius = layer_size;
+                int global_position = /*sorted_particles[j].position;*/ storms[i].posval[j*2];
+                int radius = get_current_radius(energy,layer_size);
                 if (global_position >= local_start - radius && global_position < local_end + radius) {
                     int local_position = global_position - local_start + 1;
                     int start_k = (local_position - radius < 1) ? 1 : local_position - radius;
                     int end_k = (local_position + radius > local_layer_size + 1) ? local_layer_size + 1 : local_position + radius;
-                    #pragma omp for private(k) schedule(guided,32)
+                    #pragma omp for schedule(guided,32)
                     for( k = start_k; k <= end_k; k++ ) {
                         /* Update the energy value for the cell */
                         update( local_layer, layer_size, k, local_position, energy, energy_layer );
@@ -150,16 +160,16 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                 // invio al processo rank - 1 e ricevo dal processo rank + 1
                 MPI_Sendrecv( /*SEND*/ &local_layer[1], 1, MPI_FLOAT, rank_sx, 0, 
                     /*RECV*/ &local_layer_copy[local_layer_size + 1], 1, MPI_FLOAT, rank_dx, 0, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
-                free(sorted_particles);
-                sorted_particles = NULL;
+                
+                //sorted_particles = NULL;
             }
-            #pragma omp barrier
             /* 4.2. Energy relaxation between storms */
             /* 4.2.1. Copy values to the ancillary array */
             #pragma omp for
-            for( k=0; k<local_layer_size + 2; k++ ) {
+            for( k=1; k<local_layer_size + 1; k++ ) {
                 local_layer_copy[k] = local_layer[k];
             }
+            #pragma omp barrier
             /* 4.2.2. Update local_layer using the ancillary values.
                     Skip updating the first and last positions */
             int start_k = (rank==0) ? 2 : 1;
@@ -169,21 +179,20 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                 local_layer[k] = ( local_layer_copy[k-1] + local_layer_copy[k] + local_layer_copy[k+1] ) / 3;
             }
             /* 4.3. Locate the maximum value in the local_layer, and its position */
-            float local_max = -1.0f;
-            int local_position = -1;
-            #pragma omp for schedule(guided)
+            #pragma omp for schedule(guided,32)  \
+               reduction(max_wave: max_particle)
             for( k=start_k; k<end_k; k++ ) {
-                if ( local_layer[k] > local_max ) {
-                    local_max = local_layer[k];
-                    local_position = local_start - 1 + k;
+                Particle current_particle;
+                current_particle.energy = local_layer[k];
+                current_particle.position = local_start - 1 + k;
+                if ( current_particle.energy > max_particle.energy ) {
+                    max_particle = current_particle;
                 }
             }
-            #pragma omp critical 
+            #pragma omp single 
             {
-                if (local_max > local_max_particles[i].energy) {
-                    local_max_particles[i].energy = local_max;
-                    local_max_particles[i].position = local_position;
-                }    
+                local_max_particles[i].energy = max_particle.energy;
+                local_max_particles[i].position = max_particle.position;  
             }
         }
     }
@@ -199,6 +208,7 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
         }
         free(global_max_particles);
     }
+    //free(sorted_particles);
     free(local_layer);
     free(local_layer_copy);
     free(local_max_particles);
