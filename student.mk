@@ -4,7 +4,7 @@ MPI_PROCS=4
 
 # --- MPI Run Flags ---
 MPIRUN_FLAGS = -np $(MPI_PROCS) \
-               --map-by node --bind-to none
+               --map-by node:PE=32 --bind-to core
 
 # --- Compiler Flags ---
 # Flags for MPI+OpenMP code
