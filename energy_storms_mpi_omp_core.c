@@ -20,18 +20,14 @@ static void update( float *local_layer, int layer_size, int k, int local_pos, fl
         impact position and the k-th position of the layer */
     int distance = local_pos - k;
     if ( distance < 0 ) distance = - distance;
-    
     /* 2. Impact cell has a distance value of 1 */
     distance = distance + 1;
-
     /* 3. Square root of the distance */
     /* NOTE: Real world atenuation typically depends on the square of the distance.
        We use here a tailored equation that affects a much wider range of cells */
     float atenuacion = sqrtf( (float)distance );
-
     /* 4. Compute attenuated energy */
     float energy_k = energy / layer_size / atenuacion;
-
     /* 5. Do not add if its absolute value is lower than the threshold */
     if ( energy_k >= THRESHOLD / layer_size || energy_k <= -THRESHOLD / layer_size )
     // #pragma omp atomic 
@@ -40,8 +36,11 @@ static void update( float *local_layer, int layer_size, int k, int local_pos, fl
 
 int get_current_radius(float energy,int layer_size) {
     float r = fabs(energy)/THRESHOLD;
-    int r_square = ( (long long)(r*r - 1) < layer_size) ? r*r -1 : layer_size;
-    return (int)r_square;
+    if (r > 46340.0f) { // sqrt(INT_MAX) = sqrt(2.147.483.647) = 46340,950001052
+        r = 46340.0f; 
+    } 
+    int r_square = ( (int)(r*r - 1) < layer_size) ? (int)(r*r - 1) : layer_size;
+    return r_square;
 }
 
 int compare_particles(const void* a, const void* b) {
@@ -56,6 +55,8 @@ int compare_particles(const void* a, const void* b) {
 }
 
 void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *positions) {
+    MPI_Comm_set_errhandler(MPI_COMM_WORLD, MPI_ERRORS_RETURN);
+    int mpi_err;
     int i, j, k;
     int rank, size;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -70,10 +71,11 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
     } else if (rank == size - 1) {
         rank_dx = MPI_PROC_NULL;
     }
+
     Particle* local_max_particles = (Particle *)malloc(sizeof(Particle) * num_storms);
     if (local_max_particles == NULL) {
-        fprintf(stderr,"Error: Allocating the local_max_particles memory\n");
-        exit( EXIT_FAILURE );
+        fprintf(stderr,"Error: Allocating the local_max_particles memory on process %d of %d\n", rank, size);
+        MPI_Abort(MPI_COMM_WORLD, 1);
     }
     for ( k = 0; k < num_storms; k++ ) {
         local_max_particles[k].energy = -1.0f;
@@ -89,8 +91,8 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
     float *local_layer = (float *)malloc( sizeof(float) * ( local_layer_size + 2 ) );
     float *local_layer_copy = (float *)malloc( sizeof(float) * ( local_layer_size + 2 ) );
     if ( local_layer == NULL || local_layer_copy == NULL ) {
-        fprintf(stderr,"Error: Allocating the local_layer memory\n");
-        exit( EXIT_FAILURE );
+        fprintf(stderr,"Error: Allocating the local_layer memory on process %d of %d\n", rank, size);
+        MPI_Abort(MPI_COMM_WORLD, 1);
     }
     for( k=0; k<local_layer_size + 2; k++ ) local_layer[k] = 0.0f;
     for( k=0; k<local_layer_size + 2; k++ ) local_layer_copy[k] = 0.0f;
@@ -160,21 +162,22 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
             {
                 // invio i valori delle celle ai bordi ai processi adiacenti
                 // invio al processo rank + 1 e ricevo dal processo rank - 1
-                MPI_Sendrecv( /*SEND*/ &local_layer[local_layer_size], 1, MPI_FLOAT, rank_dx, 0, 
+                mpi_err = MPI_Sendrecv( /*SEND*/ &local_layer[local_layer_size], 1, MPI_FLOAT, rank_dx, 0, 
                     /*RECV*/ &local_layer_copy[0], 1, MPI_FLOAT, rank_sx, 0, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                if (mpi_err != MPI_SUCCESS) {
+                    fprintf(stderr, "Error: Calling the first MPI_Sendrecv() function of process %d of %d \n", rank, size);
+                    MPI_Abort(MPI_COMM_WORLD, 22);
+                }
                 // invio al processo rank - 1 e ricevo dal processo rank + 1
-                MPI_Sendrecv( /*SEND*/ &local_layer[1], 1, MPI_FLOAT, rank_sx, 0, 
+                mpi_err = MPI_Sendrecv( /*SEND*/ &local_layer[1], 1, MPI_FLOAT, rank_sx, 0, 
                     /*RECV*/ &local_layer_copy[local_layer_size + 1], 1, MPI_FLOAT, rank_dx, 0, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
-                
+                if (mpi_err != MPI_SUCCESS) {
+                    fprintf(stderr, "Error: Calling the second MPI_Sendrecv() function of process %d of %d \n", rank, size);
+                    MPI_Abort(MPI_COMM_WORLD, 22);
+                }
                 //sorted_particles = NULL;
             }
             #pragma omp barrier
-            #pragma omp single
-            {
-                if (rank == 0) local_layer_copy[0] = 0.0f;
-                if (rank == size - 1) local_layer_copy[local_layer_size + 1] = 0.0f;
-            }
-            
             /* 4.2.2. Update local_layer using the ancillary values.
                     Skip updating the first and last positions */
             int start_k = (rank == 0) ? 2 : 1;
@@ -186,13 +189,11 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
             /* 4.3. Locate the maximum value in the local_layer, and its position */
             #pragma omp for schedule(guided,32)  \
                reduction(max_wave: max_particle)
-            for( k=start_k; k<end_k; k++ ) {
+            for( k=1; k<end_k; k++ ) {
                 if ( local_layer[k] > local_layer[k-1] && local_layer[k] > local_layer[k+1] ) {
-                    Particle current_particle;
-                    current_particle.energy = local_layer[k];
-                    current_particle.position = local_start - 1 + k;
-                    if ( current_particle.energy > max_particle.energy ) {
-                        max_particle = current_particle;
+                    if ( local_layer[k] > max_particle.energy ) {
+                        max_particle.energy = local_layer[k];
+                        max_particle.position = local_start - 1 + k;
                     }
                 }
                 
@@ -210,8 +211,16 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
     Particle* global_max_particles = NULL;
     if (rank == 0) {
         global_max_particles = (Particle *)malloc(sizeof(Particle) * num_storms);
+        if (global_max_particles == NULL) {
+            fprintf(stderr,"Error: Allocating the global_max_particles memory on process %d of %d\n", rank, size);
+            MPI_Abort(MPI_COMM_WORLD, 1);
+        }
     }
-    MPI_Reduce(local_max_particles, global_max_particles, num_storms, MPI_FLOAT_INT, MPI_MAXLOC, 0, MPI_COMM_WORLD);
+    mpi_err = MPI_Reduce(local_max_particles, global_max_particles, num_storms, MPI_FLOAT_INT, MPI_MAXLOC, 0, MPI_COMM_WORLD);
+    if (mpi_err != MPI_SUCCESS) {
+        fprintf(stderr,"Error: Calling the second MPI_Sendrecv() function on process %d of %d\n", rank, size);
+        MPI_Abort(MPI_COMM_WORLD, 22);
+    }
     if (rank == 0) {
         for (i = 0; i<num_storms; i++) {
             maximum[i] = global_max_particles[i].energy;
