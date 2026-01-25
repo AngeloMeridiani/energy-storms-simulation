@@ -55,6 +55,10 @@ int compare_particles(const void* a, const void* b) {
 }
 
 void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *positions) {
+    if (layer_size <= 0) {
+        fprintf(stderr, "Error: layer_size must be greater than 0 \n");
+        MPI_Abort(MPI_COMM_WORLD, 10);
+    }
     MPI_Comm_set_errhandler(MPI_COMM_WORLD, MPI_ERRORS_RETURN);
     int mpi_err;
     int i, j, k;
@@ -105,7 +109,7 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
         local_start = remainder*(local_layer_size + 1) + ((rank-remainder) * local_layer_size); 
     }
     int local_end = local_start + local_layer_size;
-    Particle* sorted_particles = NULL;
+    //Particle* sorted_particles = NULL;
 
     Particle max_particle;
     #pragma omp declare reduction(max_wave : Particle : \
@@ -114,8 +118,8 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
     
     #pragma omp parallel private(i,j,k)
     {
-        int num_threads = omp_get_num_threads();
-        int thread_id = omp_get_thread_num();
+        //int num_threads = omp_get_num_threads();
+        //int thread_id = omp_get_thread_num();
         for( i=0; i<num_storms; i++ ) {
             /* 4.1. Add impacts energies to local_layer cells */
             /* For each particle */

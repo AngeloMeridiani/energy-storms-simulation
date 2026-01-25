@@ -1,6 +1,6 @@
 # --- Execution Parameters ---
-export OMP_NUM_THREADS=32
-MPI_PROCS=4
+export OMP_NUM_THREADS=4
+MPI_PROCS=2
 
 # --- MPI Run Flags ---
 MPIRUN_FLAGS = -np $(MPI_PROCS) \
@@ -9,7 +9,7 @@ MPIRUN_FLAGS = -np $(MPI_PROCS) \
 # --- Compiler Flags ---
 # Flags for MPI+OpenMP code
 # Uncomment and add extra flags if you need them
-MPI_OMP_EXTRA_CFLAGS = -march=native -mtune=native -fno-trapping-math -flto -O3 -funroll-loops
+MPI_OMP_EXTRA_CFLAGS = -march=native -fno-trapping-math -flto -O3 -ffinite-math-only -Wall
 #MPI_OMP_EXTRA_LIBS =
 
 # Flags for CUDA code
