@@ -15,7 +15,7 @@ int get_current_radius(float energy,int layer_size);
 
 /* THIS FUNCTION CAN BE MODIFIED */
 /* Function to update a single position of the local_layer */
-static void update( float *local_layer, int layer_size, int k, int local_pos, float energy, float energy_layer ) {
+static void update( float *local_layer, int layer_size, int k, int local_pos, float energy ) {
     /* 1. Compute the absolute value of the distance between the
         impact position and the k-th position of the layer */
     int distance = local_pos - k;
@@ -30,7 +30,7 @@ static void update( float *local_layer, int layer_size, int k, int local_pos, fl
     float atenuacion = sqrtf( (float)distance );
 
     /* 4. Compute attenuated energy */
-    float energy_k = energy_layer / atenuacion;
+    float energy_k = energy / layer_size / atenuacion;
 
     /* 5. Do not add if its absolute value is lower than the threshold */
     if ( energy_k >= THRESHOLD / layer_size || energy_k <= -THRESHOLD / layer_size )
@@ -136,20 +136,25 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
             for( j=0; j<storms[i].size; j++ ) {
                 /* Get impact energy (expressed in thousandths) */
                 float energy = /*(float)sorted_particles[j].energy;*/ (float)storms[i].posval[j*2+1] * 1000;
-                float energy_layer = energy / layer_size; 
                 /* Get impact position */
                 int global_position = /*sorted_particles[j].position;*/ storms[i].posval[j*2];
                 int radius = get_current_radius(energy,layer_size);
                 if (global_position >= local_start - radius && global_position < local_end + radius) {
                     int local_position = global_position - local_start + 1;
                     int start_k = (local_position - radius < 1) ? 1 : local_position - radius;
-                    int end_k = (local_position + radius > local_layer_size + 1) ? local_layer_size + 1 : local_position + radius;
+                    int end_k = (local_position + radius > local_layer_size) ? local_layer_size : local_position + radius;
                     #pragma omp for schedule(guided,32)
                     for( k = start_k; k <= end_k; k++ ) {
                         /* Update the energy value for the cell */
-                        update( local_layer, layer_size, k, local_position, energy, energy_layer );
+                        update( local_layer, layer_size, k, local_position, energy );
                     }
                 }
+            }
+            /* 4.2. Energy relaxation between storms */
+            /* 4.2.1. Copy values to the ancillary array */
+            #pragma omp for
+            for( k=1; k<local_layer_size + 1; k++ ) {
+                local_layer_copy[k] = local_layer[k];
             }
             #pragma omp master 
             {
@@ -163,36 +168,42 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                 
                 //sorted_particles = NULL;
             }
-            /* 4.2. Energy relaxation between storms */
-            /* 4.2.1. Copy values to the ancillary array */
-            #pragma omp for
-            for( k=1; k<local_layer_size + 1; k++ ) {
-                local_layer_copy[k] = local_layer[k];
-            }
             #pragma omp barrier
+            #pragma omp single
+            {
+                if (rank == 0) local_layer_copy[0] = 0.0f;
+                if (rank == size - 1) local_layer_copy[local_layer_size + 1] = 0.0f;
+            }
+            
             /* 4.2.2. Update local_layer using the ancillary values.
                     Skip updating the first and last positions */
-            int start_k = (rank==0) ? 2 : 1;
-            int end_k = (rank == size-1) ? local_layer_size : local_layer_size + 1;
+            int start_k = (rank == 0) ? 2 : 1;
+            int end_k = (rank == size-1) ? local_layer_size - 1 : local_layer_size;
             #pragma omp for simd
-            for( k=start_k; k<end_k; k++ ) {
+            for( k=start_k; k<=end_k; k++ ) {
                 local_layer[k] = ( local_layer_copy[k-1] + local_layer_copy[k] + local_layer_copy[k+1] ) / 3;
             }
             /* 4.3. Locate the maximum value in the local_layer, and its position */
             #pragma omp for schedule(guided,32)  \
                reduction(max_wave: max_particle)
             for( k=start_k; k<end_k; k++ ) {
-                Particle current_particle;
-                current_particle.energy = local_layer[k];
-                current_particle.position = local_start - 1 + k;
-                if ( current_particle.energy > max_particle.energy ) {
-                    max_particle = current_particle;
+                if ( local_layer[k] > local_layer[k-1] && local_layer[k] > local_layer[k+1] ) {
+                    Particle current_particle;
+                    current_particle.energy = local_layer[k];
+                    current_particle.position = local_start - 1 + k;
+                    if ( current_particle.energy > max_particle.energy ) {
+                        max_particle = current_particle;
+                    }
                 }
+                
             }
-            #pragma omp single 
+            #pragma omp single nowait
             {
                 local_max_particles[i].energy = max_particle.energy;
                 local_max_particles[i].position = max_particle.position;  
+            }
+            if (i == num_storms - 1) {
+                #pragma omp barrier
             }
         }
     }
