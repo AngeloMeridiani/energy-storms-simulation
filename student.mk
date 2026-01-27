@@ -1,5 +1,5 @@
 # --- Execution Parameters ---
-export OMP_NUM_THREADS=2
+export OMP_NUM_THREADS=32
 MPI_PROCS=4
 
 # --- MPI Run Flags ---
@@ -14,5 +14,5 @@ MPI_OMP_EXTRA_CFLAGS = -march=native -fno-math-errno -fno-trapping-math -flto -O
 
 # Flags for CUDA code
 # Uncomment and add extra flags if you need them
-#CUDA_EXTRA_CFLAGS =
+CUDA_EXTRA_CFLAGS = --ptxas-options=-v -Xcompiler "-O3 -march=native"
 #CUDA_EXTRA_LIBS =
