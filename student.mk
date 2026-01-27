@@ -1,5 +1,5 @@
 # --- Execution Parameters ---
-export OMP_NUM_THREADS=32
+export OMP_NUM_THREADS=2
 MPI_PROCS=4
 
 # --- MPI Run Flags ---
