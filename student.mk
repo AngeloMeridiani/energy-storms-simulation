@@ -1,10 +1,10 @@
 # --- Execution Parameters ---
-export OMP_NUM_THREADS=16
-MPI_PROCS=8
+export OMP_NUM_THREADS=32
+MPI_PROCS=4
 
 # --- MPI Run Flags ---
 MPIRUN_FLAGS = -np $(MPI_PROCS) \
-                --map-by ppr:1:socket:PE=16 --bind-to core 
+                --map-by node:PE=32 --bind-to core 
 
 # --- Compiler Flags ---
 # Flags for MPI+OpenMP code
