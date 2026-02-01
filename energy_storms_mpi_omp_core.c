@@ -11,7 +11,7 @@ typedef struct {
 } Particle;
 
 int MPI_Init(int *argc, char ***argv) {
-    int required = MPI_THREAD_SINGLE;
+    int required = MPI_THREAD_FUNNELED;
     int provided;
     int err = PMPI_Init_thread(argc, argv, required, &provided);
     if (provided < required) {
@@ -49,7 +49,7 @@ static int get_current_radius(float energy,int layer_size) {
     if (r > 46340.0f) { // sqrt(INT_MAX) = sqrt(2.147.483.647) = 46340,950001052
         r = 46340.0f; 
     } 
-    int r_square = ( (int)(r*r - 1) < layer_size) ? (int)(r*r - 1) : layer_size;
+    int r_square = ( (int)ceil(r*r - 1) < layer_size) ? (int)ceil(r*r - 1) : layer_size;
     return r_square;
 }
 
@@ -85,11 +85,15 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
     if ( rank < (remainder) ) local_layer_size += 1;
 
     /* 3. Allocate memory for the local_layer and initialize to zero */
-    float *restrict local_layer = (float *)calloc( ( local_layer_size + 2 ), sizeof(float) );
-    float *restrict local_layer_copy = (float *)calloc( ( local_layer_size + 2 ), sizeof(float) );
+    float *restrict local_layer = (float *)malloc( ( local_layer_size + 2 ) * sizeof(float) );
+    float *restrict local_layer_copy = (float *)malloc( ( local_layer_size + 2 ) * sizeof(float) );
     if ( local_layer == NULL || local_layer_copy == NULL ) {
         fprintf(stderr,"Error: Allocating the local_layer memory on process %d of %d\n", rank, size);
         MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+    for(k = 0; k<local_layer_size+2; k++) {
+        local_layer[k] = 0.0f;
+        local_layer_copy[k] = 0.0f;
     }
     /* 4. Storms simulation */
     int local_start;
