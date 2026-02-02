@@ -107,17 +107,19 @@ void core(int layer_size, int num_storms, Storm *storms, float *maximum, int *po
     /* 3. Allocate memory for the host vector and initialize to zero */
     /* Allocate memory for the device vector and initialize to zero */    
     float *d_layer = NULL;
-    CUDA_CHECK ( cudaMalloc((void**)&d_layer, size), "Failed to allocate device vector" );
+    CUDA_CHECK( cudaMalloc((void**)&d_layer, size), "Failed to allocate device vector" );
+    CUDA_CHECK( cudaMemset(d_layer, 0, size), "Failed memset d_layer" );
     float *d_layer_copy = NULL;
-    CUDA_CHECK ( cudaMalloc((void**)&d_layer_copy, size), "Failed to allocate device vector" );
+    CUDA_CHECK( cudaMalloc((void**)&d_layer_copy, size), "Failed to allocate device vector" );
+    CUDA_CHECK( cudaMemset(d_layer_copy, 0, size), "Failed memset d_layer_copy" );
     float* d_maximum = NULL;
-    CUDA_CHECK ( cudaMalloc((void**)&d_maximum, num_storms*sizeof(float)), "Failed to allocate device maximum vector" );
+    CUDA_CHECK( cudaMalloc((void**)&d_maximum, num_storms*sizeof(float)), "Failed to allocate device maximum vector" );
     int* d_positions = NULL;
-    CUDA_CHECK ( cudaMalloc((void**)&d_positions, num_storms*sizeof(int)), "Failed to allocate device positions vector" );
+    CUDA_CHECK( cudaMalloc((void**)&d_positions, num_storms*sizeof(int)), "Failed to allocate device positions vector" );
     float *d_partial_max = NULL;
-    CUDA_CHECK ( cudaMalloc((void**)&d_partial_max, blocksPerGrid*sizeof(float)), "Failed to allocate device partial_max vector" );
+    CUDA_CHECK( cudaMalloc((void**)&d_partial_max, blocksPerGrid*sizeof(float)), "Failed to allocate device partial_max vector" );
     int* d_partial_positions = NULL;
-    CUDA_CHECK ( cudaMalloc((void**)&d_partial_positions, blocksPerGrid*sizeof(int)), "Failed to allocate device partial_positions vector" );
+    CUDA_CHECK( cudaMalloc((void**)&d_partial_positions, blocksPerGrid*sizeof(int)), "Failed to allocate device partial_positions vector" );
     /* 4. Storms simulation */
     for( i=0; i<num_storms; i++) {
         /* 4.1. Add impacts energies to layer cells */
@@ -133,7 +135,13 @@ void core(int layer_size, int num_storms, Storm *storms, float *maximum, int *po
             blocksPerGrid = ((end_k - start_k) + BLOCK_SIZE - 1) / BLOCK_SIZE;
             /* For each cell in the layer */ 
             /* Update the energy value for the cell */
-            update_kernel<<< blocksPerGrid, BLOCK_SIZE >>>( d_layer, layer_size, start_k, end_k, position, energy );
+            update_kernel<<< blocksPerGrid, BLOCK_SIZE >>>( 
+                d_layer, 
+                layer_size, 
+                start_k, 
+                end_k, 
+                position, 
+                energy );
             err = cudaGetLastError();
             if (err != cudaSuccess) {
                 fprintf(stderr, "Failed to launch update kernel (error code: %d -> %s)!\n", err, cudaGetErrorString(err));
@@ -155,15 +163,24 @@ void core(int layer_size, int num_storms, Storm *storms, float *maximum, int *po
         /* 4.3. Locate the maximum value in the h_layer, and its position */
         int reduce_size = layer_size;
         blocksPerGrid = (reduce_size + BLOCK_SIZE - 1) / BLOCK_SIZE;
-        reduce_max_kernel <<< blocksPerGrid, BLOCK_SIZE >>> (d_layer, NULL, reduce_size, d_partial_max, d_partial_positions);
+        reduce_max_kernel <<< blocksPerGrid, BLOCK_SIZE >>> (
+            d_layer, NULL, 
+            reduce_size, 
+            d_partial_max, d_partial_positions);
         reduce_size = blocksPerGrid;
         blocksPerGrid = (reduce_size + BLOCK_SIZE - 1) / BLOCK_SIZE;
         while (blocksPerGrid > 1) {
-            reduce_max_kernel <<< blocksPerGrid, BLOCK_SIZE >>> (d_partial_max, d_partial_positions, reduce_size, d_partial_max, d_partial_positions);
+            reduce_max_kernel <<< blocksPerGrid, BLOCK_SIZE >>> (
+                d_partial_max, d_partial_positions, 
+                reduce_size, 
+                d_partial_max, d_partial_positions);
             reduce_size = blocksPerGrid;
             blocksPerGrid = (reduce_size + BLOCK_SIZE - 1) / BLOCK_SIZE;
         }
-        reduce_max_kernel <<< 1, BLOCK_SIZE >>> (d_partial_max, d_partial_positions, reduce_size, &d_maximum[i], &d_positions[i]);
+        reduce_max_kernel <<< 1, BLOCK_SIZE >>> (
+            d_partial_max, d_partial_positions, 
+            reduce_size, 
+            &d_maximum[i], &d_positions[i]);
     }
     cudaMemcpy(maximum, d_maximum, num_storms*sizeof(float), cudaMemcpyDeviceToHost);
     cudaMemcpy(positions, d_positions, num_storms*sizeof(int), cudaMemcpyDeviceToHost);
@@ -173,5 +190,4 @@ void core(int layer_size, int num_storms, Storm *storms, float *maximum, int *po
     cudaFree(d_partial_positions);
     cudaFree(d_layer);          
     cudaFree(d_layer_copy);
-    cudaDeviceReset();
 }
