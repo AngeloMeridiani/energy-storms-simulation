@@ -38,7 +38,7 @@ static void update( float *local_layer, int layer_size, int k, int local_pos, fl
        We use here a tailored equation that affects a much wider range of cells */
     float atenuacion = sqrtf( (float)distance );
     /* 4. Compute attenuated energy */
-    float energy_k = energy / atenuacion;
+    float energy_k = energy / layer_size / atenuacion;
     /* 5. Do not add if its absolute value is lower than the threshold */
     if ( energy_k >= THRESHOLD / layer_size || energy_k <= -THRESHOLD / layer_size )
         local_layer[k] = local_layer[k] + energy_k;
@@ -49,7 +49,7 @@ static int get_current_radius(float energy,int layer_size) {
     if (r > 46340.0f) { // sqrt(INT_MAX) = sqrt(2.147.483.647) = 46340,950001052
         r = 46340.0f; 
     } 
-    int r_square = ( (int)ceil(r*r - 1) < layer_size) ? (int)ceil(r*r - 1) : layer_size;
+    int r_square = (int)ceil(r*r - 1);
     return r_square;
 }
 
@@ -85,7 +85,7 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
     if ( rank < (remainder) ) local_layer_size += 1;
 
     /* 3. Allocate memory for the local_layer and initialize to zero */
-    float *restrict local_layer = (float *)malloc( ( local_layer_size + 2 ) * sizeof(float) );
+    float *restrict local_layer = (float *)calloc( ( local_layer_size + 2 ), sizeof(float) );
     float *restrict local_layer_copy = (float *)malloc( ( local_layer_size + 2 ) * sizeof(float) );
     if ( local_layer == NULL || local_layer_copy == NULL ) {
         fprintf(stderr,"Error: Allocating the local_layer memory on process %d of %d\n", rank, size);
@@ -130,8 +130,7 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                     int start_k = (local_position - radius < 1) ? 1 : local_position - radius;
                     int end_k = (local_position + radius > local_layer_size) ? local_layer_size : local_position + radius;
                     end_k+=1;
-                    energy = energy / layer_size;
-                    #pragma omp for schedule(static) 
+                    #pragma omp for schedule(static)
                     for( k = start_k; k < end_k; k++ ) {
                         /* Update the energy value for the cell */
                         update( local_layer, layer_size, k, local_position, energy );
@@ -140,12 +139,6 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
             }
             /* 4.2. Energy relaxation between storms */
             /* 4.2.1. Copy values to the ancillary array */
-            #pragma omp single
-            {
-                float *temp = local_layer_copy;
-                local_layer_copy = local_layer;
-                local_layer = temp; 
-            }
             #pragma omp master 
             {
                 // invio i valori delle celle ai bordi ai processi adiacenti
@@ -165,6 +158,11 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                 }
             }
             #pragma omp barrier
+
+            #pragma omp for
+            for(k = 1; k<local_layer_size+1; k++) {
+                local_layer_copy[k] = local_layer[k];
+            }
             /* 4.2.2. Update local_layer using the ancillary values.
                     Skip updating the first and last positions */
             int start_k = (rank == 0) ? 2 : 1;
@@ -174,7 +172,7 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                 local_layer[k] = ( local_layer_copy[k-1] + local_layer_copy[k] + local_layer_copy[k+1] ) / 3;
             }
             /* 4.3. Locate the maximum value in the local_layer, and its position */
-            #pragma omp for simd schedule(guided,64) reduction(max_wave: max_particle)
+            #pragma omp for schedule(static) reduction(max_wave: max_particle)
             for( k=start_k; k<end_k; k++ ) {
                 if ( local_layer[k] > max_particle.energy ) {
                     max_particle.energy = local_layer[k];
