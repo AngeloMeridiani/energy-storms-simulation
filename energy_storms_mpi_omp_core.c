@@ -21,7 +21,7 @@ int MPI_Init(int *argc, char ***argv) {
     return err;
 }
 
-static int get_current_radius(float energy,int layer_size);
+static long long get_current_radius(float energy,int global_position);
 static void update( float *local_layer, int layer_size, int k, int local_pos, float energy );
 
 /* THIS FUNCTION CAN BE MODIFIED */
@@ -44,12 +44,12 @@ static void update( float *local_layer, int layer_size, int k, int local_pos, fl
         local_layer[k] = local_layer[k] + energy_k;
 }
 
-static int get_current_radius(float energy,int layer_size) {
+static long long get_current_radius(float energy,int global_position) {
     float r = fabs(energy)/THRESHOLD;
     if (r > 46340.0f) { // sqrt(INT_MAX) = sqrt(2.147.483.647) = 46340,950001052
         r = 46340.0f; 
     } 
-    int r_square = (int)ceil(r*r - 1);
+    long long r_square = (long long)(r*r - 1);
     return r_square;
 }
 
@@ -124,11 +124,12 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                 float energy = (float)storms[i].posval[j*2+1] * 1000;
                 /* Get impact position */
                 int global_position = storms[i].posval[j*2];
-                int radius = get_current_radius(energy,layer_size);
+                int start_k = (local_position - radius < 1) ? 1 : local_position - radius;
+                int end_k = (local_position + radius > local_layer_size) ? local_layer_size : local_position + radius;
+                long long radius = get_current_radius(energy,global_position);
                 if (global_position >= local_start - radius && global_position < local_end + radius) {
                     int local_position = global_position - local_start + 1;
-                    int start_k = (local_position - radius < 1) ? 1 : local_position - radius;
-                    int end_k = (local_position + radius > local_layer_size) ? local_layer_size : local_position + radius;
+
                     end_k+=1;
                     #pragma omp for schedule(static)
                     for( k = start_k; k < end_k; k++ ) {
