@@ -21,8 +21,7 @@ int MPI_Init(int *argc, char ***argv) {
     return err;
 }
 
-static long long get_current_radius(float energy,int layer_size);
-static long long get_current_radius(float energy,int layer_size);
+long long get_current_radius(float energy,int layer_size);
 static void update( float *local_layer, int layer_size, int k, int local_pos, float energy );
 
 /* THIS FUNCTION CAN BE MODIFIED */
@@ -40,19 +39,16 @@ static void update( float *local_layer, int layer_size, int k, int local_pos, fl
     float atenuacion = sqrtf( (float)distance );
     /* 4. Compute attenuated energy */
     float energy_k = energy / layer_size / atenuacion;
-    float energy_k = energy / layer_size / atenuacion;
     /* 5. Do not add if its absolute value is lower than the threshold */
     if ( energy_k >= THRESHOLD / layer_size || energy_k <= -THRESHOLD / layer_size )
         local_layer[k] = local_layer[k] + energy_k;
 }
 
-static long long get_current_radius(float energy,int layer_size) {
-static long long get_current_radius(float energy,int layer_size) {
+long long get_current_radius(float energy,int layer_size) {
     float r = fabs(energy)/THRESHOLD;
     if (r > 46340.0f) { // sqrt(INT_MAX) = sqrt(2.147.483.647) = 46340,950001052
         r = 46340.0f; 
     } 
-    long long r_square = (long long)(r*r - 1);
     long long r_square = (long long)(r*r - 1);
     return r_square;
 }
