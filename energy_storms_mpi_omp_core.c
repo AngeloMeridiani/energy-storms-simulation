@@ -21,7 +21,7 @@ int MPI_Init(int *argc, char ***argv) {
     return err;
 }
 
-long long get_current_radius(float energy,int layer_size);
+static long long get_current_radius(float energy,int layer_size);
 static void update( float *local_layer, int layer_size, int k, int local_pos, float energy );
 
 /* THIS FUNCTION CAN BE MODIFIED */
@@ -44,7 +44,7 @@ static void update( float *local_layer, int layer_size, int k, int local_pos, fl
         local_layer[k] = local_layer[k] + energy_k;
 }
 
-long long get_current_radius(float energy,int layer_size) {
+static long long get_current_radius(float energy,int layer_size) {
     float r = fabs(energy)/THRESHOLD;
     if (r > 46340.0f) { // sqrt(INT_MAX) = sqrt(2.147.483.647) = 46340,950001052
         r = 46340.0f; 
@@ -117,22 +117,22 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
             {
                 max_particle.energy = -1.0f;
                 max_particle.position = -1;
-                for( j=0; j<storms[i].size; j++ ) {
-                    /* Get impact energy (expressed in thousandths) */
-                    float energy = (float)storms[i].posval[j*2+1] * 1000;
-                    /* Get impact position */
-                    int global_position = storms[i].posval[j*2];
-                    long long radius = get_current_radius(energy,layer_size);
-                    if (global_position >= local_start - radius && global_position < local_end + radius) {
-                        int local_position = global_position - local_start + 1;
-                        int start_k = (local_position - radius < 1) ? 1 : local_position - radius;
-                        int end_k = (local_position + radius > local_layer_size) ? local_layer_size : local_position + radius;
-                        end_k+=1;
-                        #pragma omp simd
-                        for( k = start_k; k < end_k; k++ ) {
-                            /* Update the energy value for the cell */
-                            update( local_layer, layer_size, k, local_position, energy );
-                        }
+            }
+            for( j=0; j<storms[i].size; j++ ) {
+                /* Get impact energy (expressed in thousandths) */
+                float energy = (float)storms[i].posval[j*2+1] * 1000;
+                /* Get impact position */
+                int global_position = storms[i].posval[j*2];
+                int radius = get_current_radius(energy,layer_size);
+                if (global_position >= local_start - radius && global_position < local_end + radius) {
+                    int local_position = global_position - local_start + 1;
+                    int start_k = (local_position - radius < 1) ? 1 : local_position - radius;
+                    int end_k = (local_position + radius > local_layer_size) ? local_layer_size : local_position + radius;
+                    end_k+=1;
+                    #pragma omp for simd schedule(static) 
+                    for( k = start_k; k < end_k; k++ ) {
+                        /* Update the energy value for the cell */
+                        update( local_layer, layer_size, k, local_position, energy );
                     }
                 }
             }
@@ -174,10 +174,12 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
             /* 4.3. Locate the maximum value in the local_layer, and its position */
             #pragma omp for schedule(static) reduction(max_wave: max_particle)
             for( k=start_k; k<end_k; k++ ) {
-                if ( local_layer[k] > max_particle.energy ) {
-                    max_particle.energy = local_layer[k];
-                    max_particle.position = local_start - 1 + k;
-                }  
+                if ( local_layer[k] > local_layer[k-1] && local_layer[k] > local_layer[k+1] ) {
+                    if ( local_layer[k] > max_particle.energy ) {
+                        max_particle.energy = local_layer[k];
+                        max_particle.position = local_start - 1 + k;
+                    }  
+                }
             }
             #pragma omp single
             {
