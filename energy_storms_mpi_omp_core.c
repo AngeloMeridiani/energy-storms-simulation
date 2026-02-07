@@ -85,9 +85,10 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
     if ( rank < (remainder) ) local_layer_size += 1;
 
     /* 3. Allocate memory for the local_layer and initialize to zero */
-    float *restrict local_layer = (float *)calloc( ( local_layer_size + 2 ), sizeof(float) );
-    float *restrict local_layer_copy = (float *)malloc( ( local_layer_size + 2 ) * sizeof(float) );
-    if ( local_layer == NULL || local_layer_copy == NULL ) {
+    float *restrict local_layer = NULL;
+    float *restrict local_layer_copy = NULL;
+    if ( posix_memalign((void**)&local_layer, 64, (local_layer_size + 2) * sizeof(float))!=0 || 
+            posix_memalign((void**)&local_layer_copy, 64, (local_layer_size + 2) * sizeof(float))!=0 ) {
         fprintf(stderr,"Error: Allocating the local_layer memory on process %d of %d\n", rank, size);
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
@@ -167,7 +168,7 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                     Skip updating the first and last positions */
             int start_k = (rank == 0) ? 2 : 1;
             int end_k =  (rank == size - 1) ? local_layer_size : local_layer_size + 1;
-            #pragma omp for simd schedule(static) aligned(local_layer_copy:16) safelen(64)
+            #pragma omp for simd schedule(static) aligned(local_layer_copy:64) safelen(64)
             for( k=start_k; k<end_k; k++ ) {
                 local_layer[k] = ( local_layer_copy[k-1] + local_layer_copy[k] + local_layer_copy[k+1] ) / 3;
             }
