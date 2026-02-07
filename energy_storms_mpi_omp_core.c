@@ -108,12 +108,13 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
     #pragma omp declare reduction(max_wave : Particle : \
         omp_out = (omp_in.energy > omp_out.energy) ? omp_in : omp_out) \
         initializer(omp_priv = {-1.0f, -1})
+    //Particle* sorted_particles = NULL;
     #pragma omp parallel private(i,j,k) 
     {
         for( i=0; i<num_storms; i++ ) {
             /* 4.1. Add impacts energies to local_layer cells */
             /* For each particle */
-            #pragma omp single
+            #pragma omp single nowait
             {
                 max_particle.energy = -1.0f;
                 max_particle.position = -1;
@@ -123,13 +124,13 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                 float energy = (float)storms[i].posval[j*2+1] * 1000;
                 /* Get impact position */
                 int global_position = storms[i].posval[j*2];
-                int radius = get_current_radius(energy,layer_size);
+                long long radius = get_current_radius(energy,layer_size);
                 if (global_position >= local_start - radius && global_position < local_end + radius) {
                     int local_position = global_position - local_start + 1;
                     int start_k = (local_position - radius < 1) ? 1 : local_position - radius;
                     int end_k = (local_position + radius > local_layer_size) ? local_layer_size : local_position + radius;
                     end_k+=1;
-                    #pragma omp for simd schedule(static) 
+                    #pragma omp for schedule(static)
                     for( k = start_k; k < end_k; k++ ) {
                         /* Update the energy value for the cell */
                         update( local_layer, layer_size, k, local_position, energy );
@@ -166,20 +167,17 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                     Skip updating the first and last positions */
             int start_k = (rank == 0) ? 2 : 1;
             int end_k =  (rank == size - 1) ? local_layer_size : local_layer_size + 1;
-            #pragma omp for simd schedule(static)
+            #pragma omp for simd schedule(static) aligned(local_layer_copy:16) safelen(64)
             for( k=start_k; k<end_k; k++ ) {
                 local_layer[k] = ( local_layer_copy[k-1] + local_layer_copy[k] + local_layer_copy[k+1] ) / 3;
             }
-            
             /* 4.3. Locate the maximum value in the local_layer, and its position */
             #pragma omp for schedule(static) reduction(max_wave: max_particle)
             for( k=start_k; k<end_k; k++ ) {
-                if ( local_layer[k] > local_layer[k-1] && local_layer[k] > local_layer[k+1] ) {
-                    if ( local_layer[k] > max_particle.energy ) {
-                        max_particle.energy = local_layer[k];
-                        max_particle.position = local_start - 1 + k;
-                    }  
-                }
+                if ( local_layer[k] > max_particle.energy ) {
+                    max_particle.energy = local_layer[k];
+                    max_particle.position = local_start - 1 + k;
+                }  
             }
             #pragma omp single
             {
