@@ -6,8 +6,8 @@ export OMP_WAIT_POLICY=ACTIVE
 MPI_PROCS=8
 
 # --- MPI Run Flags ---
-MPIRUN_FLAGS = -np $(MPI_PROCS) \
-               --map-by ppr:2:node:PE=16 --bind-to core --oversubscribe 
+MPIRUN_FLAGS = -np $(MPI_PROCS) \ 
+               --map-by ppr:2:node:PE=16 --bind-to none --oversubscribe 
 
 # --- Compiler Flags ---
 # Flags for MPI+OpenMP code
@@ -17,5 +17,5 @@ MPI_OMP_EXTRA_CFLAGS = -march=native -mtune=native -fno-math-errno -fno-trapping
 
 # Flags for CUDA code
 # Uncomment and add extra flags if you need them
-CUDA_EXTRA_CFLAGS = -O3 -Xcompiler "-O3 -march=native -mtune=native -mavx2 -fno-fast-math" --fmad=true
+CUDA_EXTRA_CFLAGS = -O3 -Xcompiler "-O3 -march=native -mtune=native -mavx2 -fno-fast-math"
 #CUDA_EXTRA_LIBS =
