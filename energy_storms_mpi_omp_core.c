@@ -22,11 +22,11 @@ int MPI_Init(int *argc, char ***argv) {
 }
 
 static long long get_current_radius(float energy,int layer_size);
-static void update( float *local_layer, int layer_size, int k, int local_pos, float energy );
+static inline void update( float *local_layer, int layer_size, int k, int local_pos, float energy );
 
 /* THIS FUNCTION CAN BE MODIFIED */
 /* Function to update a single position of the local_layer */
-static void update( float *local_layer, int layer_size, int k, int local_pos, float energy ) {
+static inline void update( float *local_layer, int layer_size, int k, int local_pos, float energy ) {
     /* 1. Compute the absolute value of the distance between the
         impact position and the k-th position of the layer */
     int distance = local_pos - k;
@@ -92,6 +92,7 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
         fprintf(stderr,"Error: Allocating the local_layer memory on process %d of %d\n", rank, size);
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
+    #pragma omp parallel for
     for(k = 0; k<local_layer_size+2; k++) {
         local_layer[k] = 0.0f;
         local_layer_copy[k] = 0.0f;
@@ -115,7 +116,7 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
         for( i=0; i<num_storms; i++ ) {
             /* 4.1. Add impacts energies to local_layer cells */
             /* For each particle */
-            #pragma omp single nowait
+            #pragma omp single
             {
                 max_particle.energy = -1.0f;
                 max_particle.position = -1;
@@ -131,7 +132,7 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                     int start_k = (local_position - radius < 1) ? 1 : local_position - radius;
                     int end_k = (local_position + radius > local_layer_size) ? local_layer_size : local_position + radius;
                     end_k+=1;
-                    #pragma omp for schedule(static)
+                    #pragma omp for simd schedule(static)
                     for( k = start_k; k < end_k; k++ ) {
                         /* Update the energy value for the cell */
                         update( local_layer, layer_size, k, local_position, energy );
