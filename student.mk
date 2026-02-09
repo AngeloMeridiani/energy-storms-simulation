@@ -6,7 +6,7 @@ export OMP_WAIT_POLICY=ACTIVE
 MPI_PROCS=16
 
 # --- MPI Run Flags ---
-MPIRUN_FLAGS = -np $(MPI_PROCS) --map-by ppr:2:socket:PE=8 --bind-to socket --oversubscribe
+MPIRUN_FLAGS = -np $(MPI_PROCS) --map-by ppr:2:socket:PE=8 --bind-to core --oversubscribe
 
 # --- Compiler Flags ---
 # Flags for MPI+OpenMP code
