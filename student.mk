@@ -1,6 +1,6 @@
 # --- Execution Parameters ---
 export OMP_NUM_THREADS=4
-export OMP_PROC_BIND=close
+export OMP_PROC_BIND=spread
 export OMP_PLACES=cores
 export OMP_WAIT_POLICY=ACTIVE
 MPI_PROCS=32
