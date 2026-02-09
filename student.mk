@@ -1,12 +1,12 @@
 # --- Execution Parameters ---
-export OMP_NUM_THREADS=32
+export OMP_NUM_THREADS=4
 export OMP_PROC_BIND=spread
 export OMP_PLACES=cores
 export OMP_WAIT_POLICY=ACTIVE
-MPI_PROCS=4
+MPI_PROCS=32
 
 # --- MPI Run Flags ---
-MPIRUN_FLAGS = -np $(MPI_PROCS) --map-by ppr:1:node:PE=32 --bind-to none
+MPIRUN_FLAGS = -np $(MPI_PROCS) --map-by ppr:4:socket:PE=4 --bind-to core --oversubscribe
 
 # --- Compiler Flags ---
 # Flags for MPI+OpenMP code
