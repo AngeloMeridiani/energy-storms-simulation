@@ -21,12 +21,12 @@ int MPI_Init(int *argc, char ***argv) {
     return err;
 }
 
-static long long get_current_radius(float energy,int layer_size);
-static inline void update( float *local_layer, int layer_size, int k, int local_pos, float energy );
+long long get_current_radius(float energy);
+static inline void update( float *local_layer, int layer_size, int local_layer_size, int k, int local_pos, float energy, float* sqrtf_inv );
 
 /* THIS FUNCTION CAN BE MODIFIED */
 /* Function to update a single position of the local_layer */
-static inline void update( float *local_layer, int layer_size, int k, int local_pos, float energy ) {
+static inline void update( float *local_layer, int layer_size, int local_layer_size, int k, int local_pos, float energy, float* sqrtf_inv ) {
     /* 1. Compute the absolute value of the distance between the
         impact position and the k-th position of the layer */
     int distance = local_pos - k;
@@ -36,15 +36,21 @@ static inline void update( float *local_layer, int layer_size, int k, int local_
     /* 3. Square root of the distance */
     /* NOTE: Real world atenuation typically depends on the square of the distance.
        We use here a tailored equation that affects a much wider range of cells */
-    float atenuacion = sqrtf( (float)distance );
     /* 4. Compute attenuated energy */
-    float energy_k = energy / layer_size / atenuacion;
+    float atenuacion = 1;
+    if (distance <= local_layer_size) {
+        atenuacion = sqrtf_inv[distance-1];
+    } else {
+        atenuacion = 1.0f / sqrtf( (float)distance );
+    }
+    
+    float energy_k = energy * atenuacion;
     /* 5. Do not add if its absolute value is lower than the threshold */
     if ( energy_k >= THRESHOLD / layer_size || energy_k <= -THRESHOLD / layer_size )
         local_layer[k] = local_layer[k] + energy_k;
 }
 
-static long long get_current_radius(float energy,int layer_size) {
+long long get_current_radius(float energy) {
     float r = fabs(energy)/THRESHOLD;
     if (r > 46340.0f) { // sqrt(INT_MAX) = sqrt(2.147.483.647) = 46340,950001052
         r = 46340.0f; 
@@ -97,6 +103,13 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
         local_layer[k] = 0.0f;
         local_layer_copy[k] = 0.0f;
     }
+    
+    float* sqrtf_inv = (float*)malloc(local_layer_size*sizeof(float));
+    #pragma omp parallel for schedule(guided,64)
+    for(k = 0; k<local_layer_size; k++) {
+        sqrtf_inv[k] = 1.0f / sqrtf((float)k+1);
+    }
+
     /* 4. Storms simulation */
     int local_start;
     if (rank < remainder) {
@@ -121,21 +134,23 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                 max_particle.energy = -1.0f;
                 max_particle.position = -1;
             }
+            
             for( j=0; j<storms[i].size; j++ ) {
                 /* Get impact energy (expressed in thousandths) */
                 float energy = (float)storms[i].posval[j*2+1] * 1000;
                 /* Get impact position */
                 int global_position = storms[i].posval[j*2];
-                long long radius = get_current_radius(energy,layer_size);
+                long long radius = get_current_radius(energy);
                 if (global_position >= local_start - radius && global_position < local_end + radius) {
                     int local_position = global_position - local_start + 1;
                     int start_k = (local_position - radius < 1) ? 1 : local_position - radius;
                     int end_k = (local_position + radius > local_layer_size) ? local_layer_size : local_position + radius;
                     end_k+=1;
+                    energy = energy / layer_size;
                     #pragma omp for simd schedule(static)
                     for( k = start_k; k < end_k; k++ ) {
                         /* Update the energy value for the cell */
-                        update( local_layer, layer_size, k, local_position, energy );
+                        update( local_layer, layer_size, local_layer_size, k, local_position, energy, sqrtf_inv );
                     }
                 }
             }
@@ -159,12 +174,11 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                     MPI_Abort(MPI_COMM_WORLD, 22);
                 }
             }
-            #pragma omp barrier
-
             #pragma omp for
             for(k = 1; k<local_layer_size+1; k++) {
                 local_layer_copy[k] = local_layer[k];
             }
+            #pragma omp barrier
             /* 4.2.2. Update local_layer using the ancillary values.
                     Skip updating the first and last positions */
             int start_k = (rank == 0) ? 2 : 1;
@@ -205,6 +219,7 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
             positions[i] = local_max_particles[i].position;
         }
     }
+    free(sqrtf_inv);
     free(local_layer);
     free(local_layer_copy);
     free(local_max_particles);
