@@ -12,7 +12,7 @@ MPIRUN_FLAGS = -np $(MPI_PROCS) --map-by ppr:2:socket:PE=8 --bind-to core --over
 # Flags for MPI+OpenMP code
 # Uncomment and add extra flags if you need them
 MPI_OMP_EXTRA_CFLAGS = -march=native -mtune=native -fno-math-errno -fno-trapping-math -flto -O3 -ffinite-math-only -funroll-loops -ftree-vectorize
-#MPI_OMP_EXTRA_LIBS =
+#MPI_OMP_EXTRA_LIBS = 
 
 # Flags for CUDA code
 # Uncomment and add extra flags if you need them
