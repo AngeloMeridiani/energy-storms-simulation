@@ -15,7 +15,7 @@ int MPI_Init(int *argc, char ***argv) {
     int provided;
     int err = PMPI_Init_thread(argc, argv, required, &provided);
     if (provided < required) {
-        fprintf(stderr, "ATTENZIONE: MPI non ha fornito il livello di thread support richiesto!\n");
+        fprintf(stderr, "ATTENZIONE: Il thread safety level MPI richiesto è diverso da quello fornito!\n");
         MPI_Abort(MPI_COMM_WORLD,1);
     }
     return err;
@@ -37,13 +37,12 @@ static inline void update( float *local_layer, int layer_size, int local_layer_s
     /* NOTE: Real world atenuation typically depends on the square of the distance.
        We use here a tailored equation that affects a much wider range of cells */
     /* 4. Compute attenuated energy */
-    float atenuacion = 1;
-    if (distance <= local_layer_size) {
+    float atenuacion = sqrtf_inv[distance-1];
+    if (distance < layer_size) {
         atenuacion = sqrtf_inv[distance-1];
     } else {
         atenuacion = 1.0f / sqrtf( (float)distance );
     }
-    
     float energy_k = energy * atenuacion;
     /* 5. Do not add if its absolute value is lower than the threshold */
     if ( energy_k >= THRESHOLD / layer_size || energy_k <= -THRESHOLD / layer_size )
@@ -98,17 +97,19 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
         fprintf(stderr,"Error: Allocating the local_layer memory on process %d of %d\n", rank, size);
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
-    #pragma omp parallel for
+    #pragma omp parallel for schedule(static)
     for(k = 0; k<local_layer_size+2; k++) {
         local_layer[k] = 0.0f;
         local_layer_copy[k] = 0.0f;
     }
-    
-    float* sqrtf_inv = (float*)malloc(local_layer_size*sizeof(float));
-    #pragma omp parallel for schedule(guided,64)
-    for(k = 0; k<local_layer_size; k++) {
-        sqrtf_inv[k] = 1.0f / sqrtf((float)k+1);
-    }
+    float* sqrtf_inv = (float*)malloc(layer_size*sizeof(float));
+    if (rank == 0) {
+        #pragma omp parallel for schedule(static)
+        for(k = 0; k<layer_size; k++) {
+            sqrtf_inv[k] = 1.0f / sqrtf((float)(k+1));
+        }
+    } 
+    MPI_Bcast(sqrtf_inv, layer_size, MPI_FLOAT, 0, MPI_COMM_WORLD );
 
     /* 4. Storms simulation */
     int local_start;
@@ -134,7 +135,6 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                 max_particle.energy = -1.0f;
                 max_particle.position = -1;
             }
-            
             for( j=0; j<storms[i].size; j++ ) {
                 /* Get impact energy (expressed in thousandths) */
                 float energy = (float)storms[i].posval[j*2+1] * 1000;
@@ -147,7 +147,7 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                     int end_k = (local_position + radius > local_layer_size) ? local_layer_size : local_position + radius;
                     end_k+=1;
                     energy = energy / layer_size;
-                    #pragma omp for simd schedule(guided,64) 
+                    #pragma omp for simd schedule(static) 
                     for( k = start_k; k < end_k; k++ ) {
                         /* Update the energy value for the cell */
                         update( local_layer, layer_size, local_layer_size, k, local_position, energy, sqrtf_inv );
