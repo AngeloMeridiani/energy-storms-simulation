@@ -103,13 +103,9 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
         local_layer_copy[k] = 0.0f;
     }
     float* sqrtf_inv = (float*)malloc(layer_size*sizeof(float));
-    if (rank == 0) {
-        #pragma omp parallel for schedule(static)
-        for(k = 0; k<layer_size; k++) {
-            sqrtf_inv[k] = 1.0f / sqrtf((float)(k+1));
-        }
-    } 
-    MPI_Bcast(sqrtf_inv, layer_size, MPI_FLOAT, 0, MPI_COMM_WORLD );
+    for(k = 0; k<layer_size; k++) {
+        sqrtf_inv[k] = 1.0f / sqrtf((float)(k+1));
+    }
 
     /* 4. Storms simulation */
     int local_start;
