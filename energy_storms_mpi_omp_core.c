@@ -37,13 +37,13 @@ static inline void update( float *local_layer, int layer_size, int local_layer_s
     /* NOTE: Real world atenuation typically depends on the square of the distance.
        We use here a tailored equation that affects a much wider range of cells */
     /* 4. Compute attenuated energy */
-    float atenuacion = sqrtf_inv[distance-1];
+    float atenuacion = 0;
     if (distance < layer_size) {
         atenuacion = sqrtf_inv[distance-1];
     } else {
-        atenuacion = 1.0f / sqrtf( (float)distance );
+        atenuacion = sqrtf( (float)distance );
     }
-    float energy_k = energy * atenuacion;
+    float energy_k = energy / atenuacion;
     /* 5. Do not add if its absolute value is lower than the threshold */
     if ( energy_k >= THRESHOLD / layer_size || energy_k <= -THRESHOLD / layer_size )
         local_layer[k] = local_layer[k] + energy_k;
@@ -104,7 +104,7 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
     }
     float* sqrtf_inv = (float*)malloc(layer_size*sizeof(float));
     for(k = 0; k<layer_size; k++) {
-        sqrtf_inv[k] = 1.0f / sqrtf((float)(k+1));
+        sqrtf_inv[k] = sqrtf((float)(k+1));
     }
 
     /* 4. Storms simulation */
