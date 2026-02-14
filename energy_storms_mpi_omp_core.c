@@ -22,11 +22,11 @@ int MPI_Init(int *argc, char ***argv) {
 }
 
 long long get_current_radius(float energy);
-static inline void update( float *local_layer, int layer_size, int local_layer_size, int k, int local_pos, float energy, float* sqrtf_inv );
+static inline void update( float *local_layer, int layer_size, int local_layer_size, int k, int local_pos, float energy );
 
 /* THIS FUNCTION CAN BE MODIFIED */
 /* Function to update a single position of the local_layer */
-static inline void update( float *local_layer, int layer_size, int local_layer_size, int k, int local_pos, float energy, float* sqrtf_inv ) {
+static inline void update( float *local_layer, int layer_size, int local_layer_size, int k, int local_pos, float energy ) {
     /* 1. Compute the absolute value of the distance between the
         impact position and the k-th position of the layer */
     int distance = local_pos - k;
@@ -37,15 +37,10 @@ static inline void update( float *local_layer, int layer_size, int local_layer_s
     /* NOTE: Real world atenuation typically depends on the square of the distance.
        We use here a tailored equation that affects a much wider range of cells */
     /* 4. Compute attenuated energy */
-    float atenuacion = 0;
-    if (distance < layer_size) {
-        atenuacion = sqrtf_inv[distance-1];
-    } else {
-        atenuacion = sqrtf( (float)distance );
-    }
+    float atenuacion = sqrtf((float)distance);
+
     float energy_k = energy / atenuacion;
     /* 5. Do not add if its absolute value is lower than the threshold */
-    if ( energy_k >= THRESHOLD / layer_size || energy_k <= -THRESHOLD / layer_size )
         local_layer[k] = local_layer[k] + energy_k;
 }
 
@@ -102,10 +97,6 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
         local_layer[k] = 0.0f;
         local_layer_copy[k] = 0.0f;
     }
-    float* sqrtf_inv = (float*)malloc(layer_size*sizeof(float));
-    for(k = 0; k<layer_size; k++) {
-        sqrtf_inv[k] = sqrtf((float)(k+1));
-    }
 
     /* 4. Storms simulation */
     int local_start;
@@ -120,7 +111,6 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
     #pragma omp declare reduction(max_wave : Particle : \
         omp_out = (omp_in.energy > omp_out.energy) ? omp_in : omp_out) \
         initializer(omp_priv = {-1.0f, -1})
-    //Particle* sorted_particles = NULL;
     #pragma omp parallel private(i,j,k) 
     {
         for( i=0; i<num_storms; i++ ) {
@@ -146,43 +136,65 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                     #pragma omp for simd schedule(static) 
                     for( k = start_k; k < end_k; k++ ) {
                         /* Update the energy value for the cell */
-                        update( local_layer, layer_size, local_layer_size, k, local_position, energy, sqrtf_inv );
+                        update( local_layer, layer_size, local_layer_size, k, local_position, energy );
                     }
                 }
             }
             /* 4.2. Energy relaxation between storms */
             /* 4.2.1. Copy values to the ancillary array */
+            MPI_Request requests[4];
             #pragma omp master 
             {
                 // invio i valori delle celle ai bordi ai processi adiacenti
                 // invio al processo rank + 1 e ricevo dal processo rank - 1
-                mpi_err = MPI_Sendrecv( /*SEND*/ &local_layer[local_layer_size], 1, MPI_FLOAT, rank_dx, 0, 
-                    /*RECV*/ &local_layer_copy[0], 1, MPI_FLOAT, rank_sx, 0, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                mpi_err = MPI_Irecv(&local_layer_copy[0], 1, MPI_FLOAT, rank_sx, 0, MPI_COMM_WORLD, &requests[2]);
                 if (mpi_err != MPI_SUCCESS) {
-                    fprintf(stderr, "Error: Calling the first MPI_Sendrecv() function of process %d of %d \n", rank, size);
+                    fprintf(stderr, "Error: Calling the first MPI_Irecv() function of process %d of %d \n", rank, size);
                     MPI_Abort(MPI_COMM_WORLD, 22);
                 }
-                // invio al processo rank - 1 e ricevo dal processo rank + 1
-                mpi_err = MPI_Sendrecv( /*SEND*/ &local_layer[1], 1, MPI_FLOAT, rank_sx, 0, 
-                    /*RECV*/ &local_layer_copy[local_layer_size + 1], 1, MPI_FLOAT, rank_dx, 0, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                mpi_err = MPI_Irecv(&local_layer_copy[local_layer_size + 1], 1, MPI_FLOAT, rank_dx, 0, MPI_COMM_WORLD, &requests[3]);
                 if (mpi_err != MPI_SUCCESS) {
-                    fprintf(stderr, "Error: Calling the second MPI_Sendrecv() function of process %d of %d \n", rank, size);
+                    fprintf(stderr, "Error: Calling the second MPI_Irecv() function of process %d of %d \n", rank, size);
                     MPI_Abort(MPI_COMM_WORLD, 22);
                 }
+                mpi_err = MPI_Isend(&local_layer[local_layer_size], 1, MPI_FLOAT, rank_dx, 0, MPI_COMM_WORLD, &requests[0]);
+                if (mpi_err != MPI_SUCCESS) {
+                    fprintf(stderr, "Error: Calling the first MPI_Isend() function of process %d of %d \n", rank, size);
+                    MPI_Abort(MPI_COMM_WORLD, 22);
+                }
+                mpi_err = MPI_Isend(&local_layer[1], 1, MPI_FLOAT, rank_sx, 0, MPI_COMM_WORLD, &requests[1]);
+                if (mpi_err != MPI_SUCCESS) {
+                    fprintf(stderr, "Error: Calling the second MPI_Isend() function of process %d of %d \n", rank, size);
+                    MPI_Abort(MPI_COMM_WORLD, 22);
+                }
+
             }
             #pragma omp for
             for(k = 1; k<local_layer_size+1; k++) {
                 local_layer_copy[k] = local_layer[k];
             }
-            #pragma omp barrier
             /* 4.2.2. Update local_layer using the ancillary values.
-                    Skip updating the first and last positions */
+                Skip updating the first and last positions */
             int start_k = (rank == 0) ? 2 : 1;
             int end_k =  (rank == size - 1) ? local_layer_size : local_layer_size + 1;
             #pragma omp for simd schedule(static) aligned(local_layer_copy:64) safelen(64)
-            for( k=start_k; k<end_k; k++ ) {
+            for( k=start_k+1; k<end_k-1; k++ ) {
                 local_layer[k] = ( local_layer_copy[k-1] + local_layer_copy[k] + local_layer_copy[k+1] ) / 3;
             }
+            #pragma omp master
+            {
+                // 3. Il master attende che i dati siano arrivati
+                mpi_err = MPI_Waitall(4, requests, MPI_STATUSES_IGNORE);
+                if (mpi_err != MPI_SUCCESS) {
+                    fprintf(stderr, "Error: Calling the MPI_Waitall() function of process %d of %d \n", rank, size);
+                    MPI_Abort(MPI_COMM_WORLD, 22);
+                }
+                local_layer[start_k] = ( local_layer_copy[start_k-1] + local_layer_copy[start_k] + local_layer_copy[start_k+1] ) / 3;
+                local_layer[end_k] = ( local_layer_copy[end_k-1] + local_layer_copy[end_k] + local_layer_copy[end_k+1] ) / 3;
+            }
+            #pragma omp barrier
+
+            
             /* 4.3. Locate the maximum value in the local_layer, and its position */
             #pragma omp for schedule(static) reduction(max_wave: max_particle)
             for( k=start_k; k<end_k; k++ ) {
@@ -215,7 +227,6 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
             positions[i] = local_max_particles[i].position;
         }
     }
-    free(sqrtf_inv);
     free(local_layer);
     free(local_layer_copy);
     free(local_max_particles);
