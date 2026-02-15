@@ -177,9 +177,9 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                 Skip updating the first and last positions */
             int start_k = (rank == 0) ? 2 : 1;
             int end_k =  (rank == size - 1) ? local_layer_size : local_layer_size + 1;
-            #pragma omp for simd schedule(static) aligned(local_layer_copy:64) safelen(64)
+            #pragma omp for simd schedule(static) aligned(local_layer, local_layer_copy:64) safelen(64)
             for( k=start_k+1; k<end_k-1; k++ ) {
-                local_layer[k] = ( local_layer_copy[k-1] + local_layer_copy[k] + local_layer_copy[k+1] ) / 3;
+                local_layer[k] = ( local_layer_copy[k-1] + local_layer_copy[k] + local_layer_copy[k+1] ) / 3.0f;
             }
             #pragma omp master
             {
@@ -193,10 +193,8 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                 local_layer[end_k] = ( local_layer_copy[end_k-1] + local_layer_copy[end_k] + local_layer_copy[end_k+1] ) / 3;
             }
             #pragma omp barrier
-
-            
             /* 4.3. Locate the maximum value in the local_layer, and its position */
-            #pragma omp for schedule(static) reduction(max_wave: max_particle)
+            #pragma omp for schedule(guided,64) reduction(max_wave: max_particle)
             for( k=start_k; k<end_k; k++ ) {
                 if ( local_layer[k] > max_particle.energy ) {
                     max_particle.energy = local_layer[k];
