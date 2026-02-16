@@ -21,14 +21,11 @@ __global__ void update_kernel(float * __restrict__ layer, int layer_size, const 
 __device__ static void update( float * __restrict__ layer, int layer_size, int k, int pos, float energy );
 __global__ void relaxation_kernel(float* __restrict__ d_layer, float* __restrict__ d_layer_copy, int layer_size);
 __global__ void reduce_max_kernel(float* __restrict__ d_layer, int layer_size, float* __restrict__ maximum, int* __restrict__ position);
-__device__ long long get_current_radius(float energy, int layer_size);
-
-/* THIS FUNCTION CAN BE MODIFIED */
-/* Function to update a single position of the h_layer */
+__device__ long long get_current_radius(float energy);
 
 __global__ void update_kernel( float * __restrict__ layer, int layer_size, const int storm_size, int* __restrict__ storm_posval ) {
     int idx = blockDim.x * blockIdx.x + threadIdx.x;
-    if (idx >= layer_size) return;
+    if (idx > layer_size) return;
     // Get impact energy (expressed in thousandths) 
     // For each cell in the layer 
     // Update the energy value for the cell 
@@ -44,6 +41,9 @@ __global__ void update_kernel( float * __restrict__ layer, int layer_size, const
             energy); 
     }
 }
+
+/* THIS FUNCTION CAN BE MODIFIED */
+/* Function to update a single position of the h_layer */
 
 __device__ static void update( float * __restrict__ layer, int layer_size, int k, int pos, float energy ) {
     /* 1. Compute the absolute value of the distance between the
@@ -70,50 +70,49 @@ __global__ void relaxation_kernel(float* __restrict__ d_layer, float* __restrict
     int lidx = threadIdx.x + 1;
     temp[lidx] = d_layer_copy[gidx];
     if (threadIdx.x < 1) {
-        temp[lidx - 1] = d_layer_copy[lidx - 1];
-        temp[BLOCK_SIZE + 1] = d_layer_copy[BLOCK_SIZE + 1];
+        temp[lidx - 1] = d_layer_copy[gidx - 1];
+        temp[lidx + BLOCK_SIZE] = d_layer_copy[gidx + BLOCK_SIZE];
     }
-    __syncthreads();
+    __syncthreads(); 
     if (gidx < layer_size-1) {
         d_layer[gidx] = (temp[lidx - 1] + temp[lidx] + temp[lidx + 1]) / 3; 
     }
 }
 
-__global__ void reduce_max_kernel(float* d_max_in, int* d_pos_in, int size, float* d_max_out, int* d_positions_out) { 
+__global__ void reduce_max_kernel(float* d_max_in, int* d_pos_in, int size, float* d_max_out, int* d_pos_out) { 
     __shared__ float shared_max[BLOCK_SIZE];
     __shared__ int shared_positions[BLOCK_SIZE];
-    unsigned int t = threadIdx.x;
-    unsigned int idx = blockDim.x * blockIdx.x + threadIdx.x;
-    shared_max[t] = -FLT_MAX;
-    shared_positions[t] = -1;
+    unsigned int tidx = threadIdx.x;
+    unsigned int gidx = blockDim.x * blockIdx.x + threadIdx.x;
+    shared_max[tidx] = -FLT_MAX;
+    shared_positions[tidx] = -1;
     if (d_pos_in == NULL) {
-        idx+=1;
-        if (idx > 0 && idx < size - 1) {
-            shared_max[t] = d_max_in[idx];
-            shared_positions[t] = idx;
+        if (gidx > 1 && gidx < size - 2) {
+            shared_max[tidx] = d_max_in[gidx];
+            shared_positions[tidx] = gidx;
         }
     } else {
-        if (idx < size) {
-            shared_max[t] = d_max_in[idx];
-            shared_positions[t] = d_pos_in[idx];
+        if (gidx < size) {
+            shared_max[tidx] = d_max_in[gidx];
+            shared_positions[tidx] = d_pos_in[gidx];
         }
     }
     for (unsigned int stride = blockDim.x/2; stride>=1; stride/=2) {
         __syncthreads();
-        if (t<stride) {
-            if ( shared_max[t+stride] > shared_max[t] ) { 
-                shared_max[t] = shared_max[t+stride];
-                shared_positions[t] = shared_positions[t+stride];
+        if (tidx<stride) {
+            if ( shared_max[tidx+stride] > shared_max[tidx] ) { 
+                shared_max[tidx] = shared_max[tidx+stride];
+                shared_positions[tidx] = shared_positions[tidx+stride];
             }
         }
     }
-    if (t == 0) {
+    if (tidx == 0) {
         d_max_out[blockIdx.x] = shared_max[0];
-        d_positions_out[blockIdx.x] = shared_positions[0];
+        d_pos_out[blockIdx.x] = shared_positions[0];
     }
 }
 
-__device__ long long get_current_radius(float energy,int layer_size) {
+__device__ long long get_current_radius(float energy) {
     float r = fabs(energy)/THRESHOLD;
     if (r > 46340.0f) { // sqrt(INT_MAX) = sqrt(2.147.483.647) = 46340,950001052
         r = 46340.0f; 
@@ -181,7 +180,7 @@ void core(int layer_size, int num_storms, Storm *storms, float *maximum, int *po
             cudaMemcpy(d_storm_posval, storms[i].posval, sizeof(int) * storms[i].size * 2, cudaMemcpyHostToDevice), 
             "Failed to copy storm particles"
         );
-        blocksPerGrid = (storms[i].size + BLOCK_SIZE - 1) / BLOCK_SIZE;
+        blocksPerGrid = (layer_size + BLOCK_SIZE - 1) / BLOCK_SIZE;
         update_kernel<<< blocksPerGrid, BLOCK_SIZE >>>( 
             d_layer, 
             layer_size,
@@ -202,42 +201,34 @@ void core(int layer_size, int num_storms, Storm *storms, float *maximum, int *po
         relaxation_kernel<<< blocksPerGrid, BLOCK_SIZE >>> (d_layer, d_layer_copy, layer_size);
         err = cudaGetLastError();
         if (err != cudaSuccess) {
-            fprintf(stderr, "Failed to launch relaxation kernel (error code: %d -> %s)!\n", err, cudaGetErrorString(err));
+            fprintf(stderr, "Failed to launch relaxation kernel %d (error code: %d -> %s)!\n", i, err, cudaGetErrorString(err));
             exit(EXIT_FAILURE);
         }
         /* 4.3. Locate the maximum value in the h_layer, and its position */
         int reduce_size = layer_size;
         blocksPerGrid = (reduce_size + BLOCK_SIZE - 1) / BLOCK_SIZE;
-        reduce_max_kernel <<< blocksPerGrid, BLOCK_SIZE >>> (
-            d_layer, NULL, 
-            reduce_size, 
-            d_partial_max, d_partial_positions
-        );
+        reduce_max_kernel <<< blocksPerGrid, BLOCK_SIZE >>> 
+            (d_layer, NULL, reduce_size, d_partial_max, d_partial_positions);
         err = cudaGetLastError();
         if (err != cudaSuccess) {
-            fprintf(stderr, "Failed to launch reduce kernel (error code: %d -> %s)!\n", err, cudaGetErrorString(err));
+            fprintf(stderr, "Failed to launch reduce kernel %d (error code: %d -> %s)!\n", i, err, cudaGetErrorString(err));
             exit(EXIT_FAILURE);
         }
         reduce_size = blocksPerGrid;
         blocksPerGrid = (reduce_size + BLOCK_SIZE - 1) / BLOCK_SIZE;
         while (blocksPerGrid > 1) {
-            reduce_max_kernel <<< blocksPerGrid, BLOCK_SIZE >>> (
-                d_partial_max, d_partial_positions, 
-                reduce_size, 
-                d_partial_max, d_partial_positions);
+            reduce_max_kernel <<< blocksPerGrid, BLOCK_SIZE >>> 
+                (d_partial_max, d_partial_positions, reduce_size, d_partial_max, d_partial_positions);
             err = cudaGetLastError();
             if (err != cudaSuccess) {
-                fprintf(stderr, "Failed to launch reduce kernel (error code: %d -> %s)!\n", err, cudaGetErrorString(err));
+                fprintf(stderr, "Failed to launch reduce kernel %d (error code: %d -> %s)!\n", i, err, cudaGetErrorString(err));
                 exit(EXIT_FAILURE);
             }
             reduce_size = blocksPerGrid;
             blocksPerGrid = (reduce_size + BLOCK_SIZE - 1) / BLOCK_SIZE;
         }
-        reduce_max_kernel <<< 1, BLOCK_SIZE >>> (
-            d_partial_max, d_partial_positions, 
-            reduce_size, 
-            &d_maximum[i], &d_positions[i]
-        );
+        reduce_max_kernel <<< 1, BLOCK_SIZE >>> 
+            (d_partial_max, d_partial_positions, reduce_size, &d_maximum[i], &d_positions[i]);
         err = cudaGetLastError();
         if (err != cudaSuccess) {
             fprintf(stderr, "Failed to launch reduce kernel (error code: %d -> %s)!\n", err, cudaGetErrorString(err));
@@ -247,11 +238,11 @@ void core(int layer_size, int num_storms, Storm *storms, float *maximum, int *po
     }
     CUDA_CHECK(
         cudaMemcpy(maximum, d_maximum, num_storms*sizeof(float), cudaMemcpyDeviceToHost), 
-        "Failed to copy host maximum vector to device maximum vector"
+        "Failed to copy device maximum vector to host maximum vector"
     );
     CUDA_CHECK( 
         cudaMemcpy(positions, d_positions, num_storms*sizeof(int), cudaMemcpyDeviceToHost),
-        "Failed to copy host positions vector to device positions vector"
+        "Failed to copy device positions vector to host positions vector"
     );
     cudaFree(d_maximum);
     cudaFree(d_positions);
