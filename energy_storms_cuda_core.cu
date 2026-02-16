@@ -6,7 +6,6 @@
 #include <cuda.h>
 
 #define BLOCK_SIZE 256
-#define SCALE_FACTOR 268435456.0f //2^28
 #define CUDA_CHECK(call, err_msg) \
 do { \
     cudaError_t err = cudaSuccess; \
