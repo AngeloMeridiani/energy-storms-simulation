@@ -24,12 +24,12 @@ __global__ void reduce_max_kernel(float* __restrict__ d_layer, int layer_size, f
 __device__ long long get_current_radius(float energy);
 
 __global__ void update_kernel( float * __restrict__ layer, int layer_size, const int storm_size, int* __restrict__ storm_posval ) {
-    int idx = blockDim.x * blockIdx.x + threadIdx.x;
-    if (idx > layer_size) return;
-    // Get impact energy (expressed in thousandths) 
     // For each cell in the layer 
-    // Update the energy value for the cell 
+    // Update the energy value for the cell
+    int idx = blockDim.x * blockIdx.x + threadIdx.x;
+    if (idx >= layer_size) return;
     for(int k = 0; k < storm_size; k++) {
+        // Get impact energy (expressed in thousandths) 
         float energy = (float)storm_posval[k*2+1] * 1000;
         // Get impact position 
         int position = storm_posval[k*2];
@@ -44,7 +44,6 @@ __global__ void update_kernel( float * __restrict__ layer, int layer_size, const
 
 /* THIS FUNCTION CAN BE MODIFIED */
 /* Function to update a single position of the h_layer */
-
 __device__ static void update( float * __restrict__ layer, int layer_size, int k, int pos, float energy ) {
     /* 1. Compute the absolute value of the distance between the
         impact position and the k-th position of the h_layer */
@@ -86,11 +85,13 @@ __global__ void reduce_max_kernel(float* d_max_in, int* d_pos_in, int size, floa
     unsigned int gidx = blockDim.x * blockIdx.x + threadIdx.x;
     shared_max[tidx] = -FLT_MAX;
     shared_positions[tidx] = -1;
+    // True Branch per la prima chiamata del kernel
     if (d_pos_in == NULL) {
         if (gidx > 1 && gidx < size - 2) {
             shared_max[tidx] = d_max_in[gidx];
             shared_positions[tidx] = gidx;
         }
+    // False Branch per le successive chiamate
     } else {
         if (gidx < size) {
             shared_max[tidx] = d_max_in[gidx];
@@ -100,9 +101,11 @@ __global__ void reduce_max_kernel(float* d_max_in, int* d_pos_in, int size, floa
     for (unsigned int stride = blockDim.x/2; stride>=1; stride/=2) {
         __syncthreads();
         if (tidx<stride) {
-            if ( shared_max[tidx+stride] > shared_max[tidx] ) { 
-                shared_max[tidx] = shared_max[tidx+stride];
-                shared_positions[tidx] = shared_positions[tidx+stride];
+            if ( shared_max[tidx+stride] > shared_max[tidx+stride-1] && shared_max[tidx+stride] > shared_max[tidx+stride+1] ) {
+                if ( shared_max[tidx+stride] > shared_max[tidx] ) { 
+                    shared_max[tidx] = shared_max[tidx+stride];
+                    shared_positions[tidx] = shared_positions[tidx+stride];
+                }
             }
         }
     }
@@ -114,7 +117,7 @@ __global__ void reduce_max_kernel(float* d_max_in, int* d_pos_in, int size, floa
 
 __device__ long long get_current_radius(float energy) {
     float r = fabs(energy)/THRESHOLD;
-    if (r > 46340.0f) { // sqrt(INT_MAX) = sqrt(2.147.483.647) = 46340,950001052
+    if (r > 46340.0f) { // sqrt(INT_MAX) = sqrt(2.147.483.647) = 46340,950001052 
         r = 46340.0f; 
     } 
     long long r_square = (long long)(r*r - 1);
@@ -126,8 +129,7 @@ void core(int layer_size, int num_storms, Storm *storms, float *maximum, int *po
     int i;
     int size = layer_size * sizeof(float);
     int blocksPerGrid = (layer_size  + BLOCK_SIZE - 1) / BLOCK_SIZE;
-    /* 3. Allocate memory for the host vector and initialize to zero */
-    /* Allocate memory for the device vector and initialize to zero */    
+    /* 3. Allocate memory for the device vector and initialize to zero */
     float *d_layer = NULL;
     CUDA_CHECK( 
         cudaMalloc((void**)&d_layer, size), 
