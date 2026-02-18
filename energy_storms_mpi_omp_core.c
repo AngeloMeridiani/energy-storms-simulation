@@ -14,17 +14,6 @@ typedef struct {
     omp_out = (omp_in.energy > omp_out.energy) ? omp_in : omp_out) \
     initializer(omp_priv = {-1.0f, -1})
 
-int MPI_Init(int *argc, char ***argv) {
-    int required = MPI_THREAD_FUNNELED;
-    int provided;
-    int err = PMPI_Init_thread(argc, argv, required, &provided);
-    if (provided < required) {
-        fprintf(stderr, "ATTENZIONE: Il thread safety level MPI richiesto è diverso da quello fornito!\n");
-        MPI_Abort(MPI_COMM_WORLD,1);
-    }
-    return err;
-}
-
 long long get_current_radius(float energy);
 static inline void update( float *local_layer, int layer_size, int local_layer_size, int k, int local_pos, float energy  );
 
@@ -41,10 +30,10 @@ static inline void update( float *local_layer, int layer_size, int local_layer_s
        We use here a tailored equation that affects a much wider range of cells */
     /* 4. Compute attenuated energy */
     float atenuacion = sqrtf((float)distance);
-
     float energy_k = energy / atenuacion;
     /* 5. Do not add if its absolute value is lower than the threshold */
-    local_layer[k] = local_layer[k] + energy_k;
+    if ( energy_k >= THRESHOLD / layer_size || energy_k <= -THRESHOLD / layer_size )
+        local_layer[k] = local_layer[k] + energy_k;
 }
 
 long long get_current_radius(float energy) {
@@ -118,17 +107,12 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
     MPI_Recv_init(&local_layer_copy[local_layer_size + 1], 1, MPI_FLOAT, rank_dx, 0, MPI_COMM_WORLD, &requests[1]);
     MPI_Send_init(&local_layer[local_layer_size], 1, MPI_FLOAT, rank_dx, 0, MPI_COMM_WORLD, &requests[2]);
     MPI_Send_init(&local_layer[1], 1, MPI_FLOAT, rank_sx, 0, MPI_COMM_WORLD, &requests[3]);
-
-    #pragma omp parallel private(i,j,k) shared(local_layer,local_layer_copy,local_max_particles)
-    {
         for( i=0; i<num_storms; i++ ) {
             /* 4.1. Add impacts energies to local_layer cells */
             /* For each particle */
-            #pragma omp single
-            {
                 max_particle.energy = -1.0f;
                 max_particle.position = -1;
-            }
+            
             //t_start = MPI_Wtime();
             for( j=0; j<storms[i].size; j++ ) {
                 /* Get impact energy (expressed in thousandths) */
@@ -136,52 +120,24 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                 /* Get impact position */
                 int global_position = storms[i].posval[j*2];
                 long long radius = get_current_radius(energy);
-                if (global_position >= local_start - radius && global_position < local_end + radius) {
-                    int local_position = global_position - local_start + 1;
-                    int start_k = (local_position - radius < 1) ? 1 : local_position - radius;
-                    int end_k = (local_position + radius > local_layer_size) ? local_layer_size : local_position + radius;
-                    end_k+=1;
-                    energy = energy / layer_size;
-                    #pragma omp for simd schedule(static)
-                    for( k = start_k; k < end_k; k++ ) {
-                        /* Update the energy value for the cell */
-                        update( local_layer, layer_size, local_layer_size, k, local_position, energy );
-                    }
+                if (global_position < local_start - radius || global_position >= local_end + radius) continue;
+                int local_position = global_position - local_start + 1;
+                int start_k = (local_position - radius < 1) ? 1 : local_position - radius;
+                int end_k = (local_position + radius > local_layer_size) ? local_layer_size : local_position + radius;
+                end_k+=1;
+                energy = energy / layer_size;
+                #pragma omp for simd schedule(runtime) aligned(local_layer:64)
+                for( k = 1; k < local_layer_size+1; k++ ) {
+                    /* Update the energy value for the cell */
+                    update( local_layer, layer_size, local_layer_size, k, local_position, energy );
                 }
             }
             //t_physics += MPI_Wtime() - t_start;
 
             /* 4.2. Energy relaxation between storms */
             /* 4.2.1. Copy values to the ancillary array */
-            #pragma omp master 
-            {
-                // invio i valori delle celle ai bordi ai processi adiacenti
-                // ricevo dal processo rank - 1
-                /*mpi_err = MPI_Irecv(&local_layer_copy[0], 1, MPI_FLOAT, rank_sx, 0, MPI_COMM_WORLD, &requests[2]);
-                if (mpi_err != MPI_SUCCESS) {
-                    fprintf(stderr, "Error: Calling the first MPI_Irecv() function of process %d of %d \n", rank, size);
-                    MPI_Abort(MPI_COMM_WORLD, 22);
-                }
-                // ricevo dal processo rank + 1
-                mpi_err = MPI_Irecv(&local_layer_copy[local_layer_size + 1], 1, MPI_FLOAT, rank_dx, 0, MPI_COMM_WORLD, &requests[3]);
-                if (mpi_err != MPI_SUCCESS) {
-                    fprintf(stderr, "Error: Calling the second MPI_Irecv() function of process %d of %d \n", rank, size);
-                    MPI_Abort(MPI_COMM_WORLD, 22);
-                }
-                // invio al processo rank + 1
-                mpi_err = MPI_Isend(&local_layer[local_layer_size], 1, MPI_FLOAT, rank_dx, 0, MPI_COMM_WORLD, &requests[0]);
-                if (mpi_err != MPI_SUCCESS) {
-                    fprintf(stderr, "Error: Calling the first MPI_Isend() function of process %d of %d \n", rank, size);
-                    MPI_Abort(MPI_COMM_WORLD, 22);
-                }
-                // invio al processo rank - 1
-                mpi_err = MPI_Isend(&local_layer[1], 1, MPI_FLOAT, rank_sx, 0, MPI_COMM_WORLD, &requests[1]);
-                if (mpi_err != MPI_SUCCESS) {
-                    fprintf(stderr, "Error: Calling the second MPI_Isend() function of process %d of %d \n", rank, size);
-                    MPI_Abort(MPI_COMM_WORLD, 22);
-                }*/
                 MPI_Startall(4,requests);
-            }
+            
             //t_start = MPI_Wtime();
             #pragma omp for
             for(k = 1; k<local_layer_size+1; k++) {
@@ -191,12 +147,12 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                 Skip updating the first and last positions */
             int start_k = (rank == 0) ? 2 : 1;
             int end_k =  (rank == size - 1) ? local_layer_size : local_layer_size + 1;
-            #pragma omp for simd schedule(static) aligned(local_layer, local_layer_copy:64) safelen(64)
+            #pragma omp parallel for simd schedule(runtime) aligned(local_layer, local_layer_copy:64) safelen(64)
             for( k=start_k+1; k<end_k-1; k++ ) {
                 local_layer[k] = ( local_layer_copy[k-1] + local_layer_copy[k] + local_layer_copy[k+1] ) / 3.0f;
             }
             /* 4.3. Locate the maximum value in the local_layer, and its position */
-            #pragma omp for schedule(static) reduction(max_wave: max_particle)
+            #pragma omp parallel for schedule(runtime) reduction(max_wave: max_particle)
             for( k=start_k+1; k<end_k-1; k++ ) {
                 if ( local_layer[k] > local_layer[k-1] && local_layer[k] > local_layer[k+1] ) {
                     if ( local_layer[k] > max_particle.energy ) {
@@ -206,8 +162,6 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                 }
             }
             //t_relax += MPI_Wtime() - t_start;
-            #pragma omp master
-            {
                 //t_start = MPI_Wtime();
                 mpi_err = MPI_Waitall(4, requests, MPI_STATUSES_IGNORE);
                 if (mpi_err != MPI_SUCCESS) {
@@ -231,10 +185,8 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                 //t_wait += MPI_Wtime() - t_start;
                 local_max_particles[i].energy = max_particle.energy;
                 local_max_particles[i].position = max_particle.position;  
-            }
             #pragma omp barrier
         }
-    }
     //t_start = MPI_Wtime();
     if (size > 1) {
         if (rank == 0) {
