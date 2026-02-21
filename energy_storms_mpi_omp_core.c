@@ -144,6 +144,7 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                 int end_k = (local_position + radius > local_layer_size) ? local_layer_size : local_position + radius;
                 end_k+=1;*/
                 energy = energy / layer_size;
+                #pragma omp simd
                 for( k = thread_start; k < thread_end; k++ ) {
                     /* Update the energy value for the cell */
                     update( local_layer, layer_size, local_layer_size, k, local_position, energy );
