@@ -115,14 +115,14 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
         int thread_layer_size = local_layer_size / omp_get_num_threads();
         remainder = local_layer_size % omp_get_num_threads();
         int thread_start;
+        int thread_end;
         if (thread_num < remainder) {
-            thread_start = thread_num*thread_layer_size;
+            thread_start = 1 + thread_num * (thread_layer_size + 1);
+            thread_end = thread_start + thread_layer_size + 1;
         } else {
-            thread_start = remainder*(thread_layer_size + 1) + ((thread_num-remainder) * thread_layer_size); 
+            thread_start = 1 + remainder * (thread_layer_size + 1) + (thread_num - remainder) * thread_layer_size; 
+            thread_end = thread_start + thread_layer_size;
         }
-        int thread_end = thread_start + thread_layer_size;
-        if (thread_num==0) thread_start+=1;
-        if (thread_num==omp_get_num_threads()-1) thread_end-=1;
         for( i=0; i<num_storms; i++ ) {
             /* 4.1. Add impacts energies to local_layer cells */
             /* For each particle */
@@ -188,12 +188,11 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                 local_layer[start_k] = ( local_layer_copy[start_k-1] + local_layer_copy[start_k] + local_layer_copy[start_k+1] ) / 3;
                 local_layer[end_k-1] = ( local_layer_copy[end_k-2] + local_layer_copy[end_k-1] + local_layer_copy[end_k] ) / 3;
                 MPI_Startall(4, requests);
-                MPI_Waitall(4, requests, MPI_STATUSES_IGNORE);
                 //t_wait += MPI_Wtime() - t_start;
             }
             #pragma omp barrier
             #pragma omp for schedule(guided,64) reduction(max_wave: max_particle)
-            for( k=start_k; k<end_k; k++ ) {
+            for( k=start_k+1; k<end_k-1; k++ ) {
                 if ( local_layer[k] > local_layer[k-1] && local_layer[k] > local_layer[k+1] ) {
                     if ( local_layer[k] > max_particle.energy ) {
                         max_particle.energy = local_layer[k];
@@ -201,11 +200,27 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                     }  
                 }
             }
-            #pragma omp single
+            #pragma omp master
             {
+                MPI_Waitall(4, requests, MPI_STATUSES_IGNORE);
+                local_layer[0] = local_layer_copy[0];
+                local_layer[local_layer_size + 1] = local_layer_copy[local_layer_size + 1];
+                if ( local_layer[start_k] > local_layer[start_k-1] && local_layer[start_k] > local_layer[start_k+1] ) {
+                    if ( local_layer[start_k] > max_particle.energy ) {
+                        max_particle.energy = local_layer[start_k];
+                        max_particle.position = local_start - 1 + start_k;
+                    }  
+                }
+                if ( local_layer[end_k-1] > local_layer[end_k-2] && local_layer[end_k-1] > local_layer[end_k] ) {
+                    if ( local_layer[end_k-1] > max_particle.energy ) {
+                        max_particle.energy = local_layer[end_k-1];
+                        max_particle.position = local_start - 1 + end_k - 1;
+                    }  
+                }
                 local_max_particles[i].energy = max_particle.energy;
                 local_max_particles[i].position = max_particle.position;  
             }
+            #pragma omp barrier
         }
     }
     //t_start = MPI_Wtime();
