@@ -5,7 +5,7 @@
 #include "energy_storms.h"
 #include <cuda.h>
 
-#define BLOCK_SIZE 256
+#define BLOCK_SIZE 128
 #define CUDA_CHECK(call, err_msg) \
 do { \
     cudaError_t err = cudaSuccess; \
@@ -20,7 +20,7 @@ do { \
 __global__ void update_kernel(float * __restrict__ layer, int layer_size, const int storm_size, int* __restrict__ storm_posval);
 __device__ static void update( float * __restrict__ layer, int layer_size, int k, int pos, float energy );
 __global__ void relaxation_kernel(float* __restrict__ d_layer, float* __restrict__ d_layer_copy, int layer_size);
-__global__ void reduce_max_kernel(float* __restrict__ d_layer, int layer_size, float* __restrict__ maximum, int* __restrict__ position);
+__global__ void reduce_max_kernel(float* __restrict__ d_max_in, int* __restrict__ d_pos_in, int size, float* __restrict__ d_max_out, int* __restrict__ d_pos_out);
 __device__ long long get_current_radius(float energy);
 
 __global__ void update_kernel( float * __restrict__ layer, int layer_size, const int storm_size, int* __restrict__ storm_posval ) {
@@ -78,7 +78,7 @@ __global__ void relaxation_kernel(float* __restrict__ d_layer, float* __restrict
     }
 }
 
-__global__ void reduce_max_kernel(float* d_max_in, int* d_pos_in, int size, float* d_max_out, int* d_pos_out) { 
+__global__ void reduce_max_kernel(float* __restrict__ d_max_in, int* __restrict__ d_pos_in, int size, float* __restrict__ d_max_out, int* __restrict__ d_pos_out) { 
     __shared__ float shared_max[BLOCK_SIZE];
     __shared__ int shared_positions[BLOCK_SIZE];
     unsigned int tidx = threadIdx.x;
@@ -115,14 +115,6 @@ __global__ void reduce_max_kernel(float* d_max_in, int* d_pos_in, int size, floa
     }
 }
 
-__device__ long long get_current_radius(float energy) {
-    float r = fabs(energy)/THRESHOLD;
-    if (r > 46340.0f) { // sqrt(INT_MAX) = sqrt(2.147.483.647) = 46340,950001052 
-        r = 46340.0f; 
-    } 
-    long long r_square = (long long)(r*r - 1);
-    return r_square;
-}
 
 void core(int layer_size, int num_storms, Storm *storms, float *maximum, int *positions) {
     cudaError_t err = cudaSuccess;
