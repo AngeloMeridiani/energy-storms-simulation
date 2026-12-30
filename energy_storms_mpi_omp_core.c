@@ -28,7 +28,7 @@ static inline void update( float *local_layer, int layer_size, int local_layer_s
     /* NOTE: Real world atenuation typically depends on the square of the distance.
        We use here a tailored equation that affects a much wider range of cells */
     /* 4. Compute attenuated energy */
-    float atenuacion = sqrtf((float)distance);
+    float atenuacion = __builtin_sqrtf((float)distance);
     float energy_k = energy / atenuacion;
     /* 5. Do not add if its absolute value is lower than the threshold */
         local_layer[k] = local_layer[k] + energy_k;
@@ -40,7 +40,7 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
         MPI_Abort(MPI_COMM_WORLD, 10);
     }
     MPI_Comm_set_errhandler(MPI_COMM_WORLD, MPI_ERRORS_RETURN);
-    int mpi_err;
+    int mpi_errno;
     int i, j, k;
     int rank, size;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -73,7 +73,6 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
         fprintf(stderr,"Error: Allocating the local_layer memory on process %d of %d\n", rank, size);
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
-    #pragma omp parallel for schedule(static)
     for(k = 0; k<local_layer_size+2; k++) {
         local_layer[k] = 0.0f;
         local_layer_copy[k] = 0.0f;
@@ -138,8 +137,8 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
             /* 4.2.1. Copy values to the ancillary array */
             #pragma omp master 
             {
-                mpi_err = MPI_Startall(4,requests);
-                if (mpi_err != MPI_SUCCESS) {
+                mpi_errno = MPI_Startall(4,requests);
+                if (mpi_errno != MPI_SUCCESS) {
                     fprintf(stderr, "Error: Calling the MPI_Waitall() function of process %d of %d \n", rank, size);
                     MPI_Abort(MPI_COMM_WORLD, 22);
                 }
@@ -159,8 +158,8 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
             /* 4.3. Locate the maximum value in the local_layer, and its position */
             #pragma omp master
             {
-                mpi_err = MPI_Waitall(4, requests, MPI_STATUSES_IGNORE);
-                if (mpi_err != MPI_SUCCESS) {
+                mpi_errno = MPI_Waitall(4, requests, MPI_STATUSES_IGNORE);
+                if (mpi_errno != MPI_SUCCESS) {
                     fprintf(stderr, "Error: Calling the MPI_Waitall() function of process %d of %d \n", rank, size);
                     MPI_Abort(MPI_COMM_WORLD, 22);
                 }
@@ -196,18 +195,18 @@ void core( int layer_size, int num_storms, Storm *storms, float *maximum, int *p
                     }  
                 }
                 local_max_particles[i].energy = max_particle.energy;
-                local_max_particles[i].position = max_particle.position;  
+                local_max_particles[i].position = max_particle.position;
             }
             #pragma omp barrier
         }
     }
     if (size > 1) {
         if (rank == 0) {
-            mpi_err = MPI_Reduce(MPI_IN_PLACE, local_max_particles, num_storms, MPI_FLOAT_INT, MPI_MAXLOC, 0, MPI_COMM_WORLD);
+            mpi_errno = MPI_Reduce(MPI_IN_PLACE, local_max_particles, num_storms, MPI_FLOAT_INT, MPI_MAXLOC, 0, MPI_COMM_WORLD);
         } else {
-            mpi_err = MPI_Reduce(local_max_particles, NULL, num_storms, MPI_FLOAT_INT, MPI_MAXLOC, 0, MPI_COMM_WORLD);
+            mpi_errno = MPI_Reduce(local_max_particles, NULL, num_storms, MPI_FLOAT_INT, MPI_MAXLOC, 0, MPI_COMM_WORLD);
         }
-        if (mpi_err != MPI_SUCCESS) {
+        if (mpi_errno != MPI_SUCCESS) {
             fprintf(stderr,"Error: Calling the MPI_Reduce() function on process %d of %d\n", rank, size);
             MPI_Abort(MPI_COMM_WORLD, 22);
         }

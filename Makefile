@@ -28,7 +28,7 @@ FLAGS=-O3
 LIBS=-lm
 
 # Targets to build
-OBJS=energy_storms_seq energy_storms_mpi_omp energy_storms_cuda energy_storms_core.o energy_storms_mpi_omp_core.o energy_storms_cuda_core.o
+OBJS=energy_storms_seq energy_storms_mpi energy_storms_omp energy_storms_mpi_omp energy_storms_cuda energy_storms_core.o energy_storms_mpi_core.o energy_storms_omp_core.o energy_storms_mpi_omp_core.o energy_storms_cuda_core.o
 
 all: $(OBJS)
 
@@ -48,22 +48,34 @@ help:
 		@echo "make energy_storms_cuda		  Build only the CUDA version"
 
 energy_storms_core.o: energy_storms_core.c energy_storms.h
-		$(CC) $(DEBUG) -c $< $(LIBS) -o $@
+		$(CC) $(DEBUG) $(FLAGS) -c $< -o $@
 
 energy_storms_seq: energy_storms_seq.c energy_storms.h energy_storms_core.o
-		$(CC) $(DEBUG) $< energy_storms_core.o $(LIBS) -o $@
+		$(CC) $(DEBUG) $(FLAGS) $< energy_storms_core.o $(LIBS) -o $@
 
 energy_storms_mpi_omp_core.o: energy_storms_mpi_omp_core.c energy_storms.h
-		$(MPICC) $(DEBUG) $(OMPFLAG) $(MPI_OMP_EXTRA_CFLAGS) -c $< $(LIBS) $(MPI_OMP_EXTRA_LIBS) -o $@
+		$(MPICC) $(DEBUG) $(FLAGS) $(OMPFLAG) $(MPI_OMP_EXTRA_CFLAGS) -c $< -o $@
 
 energy_storms_mpi_omp: energy_storms_mpi_omp.c energy_storms.h energy_storms_mpi_omp_core.o
-		$(MPICC) $(DEBUG) $(OMPFLAG) $(MPI_OMP_EXTRA_CFLAGS) $< energy_storms_mpi_omp_core.o $(LIBS) $(MPI_OMP_EXTRA_LIBS) -o $@
+		$(MPICC) $(DEBUG) $(FLAGS) $(OMPFLAG) $(MPI_OMP_EXTRA_CFLAGS) $< energy_storms_mpi_omp_core.o $(LIBS) $(MPI_OMP_EXTRA_LIBS) -o $@
+
+energy_storms_mpi_core.o: energy_storms_mpi_core.c energy_storms.h
+		$(MPICC) $(DEBUG) $(FLAGS) $(MPI_OMP_EXTRA_CFLAGS) -c $< -o $@
+
+energy_storms_mpi: energy_storms_mpi.c energy_storms.h energy_storms_mpi_core.o
+		$(MPICC) $(DEBUG) $(FLAGS) $(MPI_OMP_EXTRA_CFLAGS) $< energy_storms_mpi_core.o $(LIBS) $(MPI_OMP_EXTRA_LIBS) -o $@
+
+energy_storms_omp_core.o: energy_storms_omp_core.c energy_storms.h
+		$(CC) $(DEBUG) $(FLAGS) $(OMPFLAG) $(MPI_OMP_EXTRA_CFLAGS) -c $< -o $@
+
+energy_storms_omp: energy_storms_omp.c energy_storms.h energy_storms_omp_core.o
+		$(CC) $(DEBUG) $(FLAGS) $(OMPFLAG) $(MPI_OMP_EXTRA_CFLAGS) $< energy_storms_omp_core.o $(LIBS) $(MPI_OMP_EXTRA_LIBS) -o $@
 	
 energy_storms_cuda_core.o: energy_storms_cuda_core.cu energy_storms.h
-		$(CUDACC) $(DEBUG) $(CUDA_EXTRA_CFLAGS) -c $< $(LIBS) $(CUDA_EXTRA_LIBS) -o $@
+		$(CUDACC) $(DEBUG) $(FLAGS) $(CUDA_EXTRA_CFLAGS) -c $< -o $@
 
 energy_storms_cuda: energy_storms_cuda.cpp energy_storms.h energy_storms_cuda_core.o
-		$(CUDACC) $(DEBUG) $(CUDA_EXTRA_CFLAGS) $< energy_storms_cuda_core.o $(LIBS) $(CUDA_EXTRA_LIBS) -o $@
+		$(CUDACC) $(DEBUG) $(FLAGS) $(CUDA_EXTRA_CFLAGS) $< energy_storms_cuda_core.o $(LIBS) $(CUDA_EXTRA_LIBS) -o $@
 
 # Remove the target files
 clean:
@@ -75,6 +87,9 @@ debug:
 
 run_mpi:
 		mpirun $(MPIRUN_FLAGS) ./energy_storms_mpi_omp 20000 test_files/test_02_a30k_p20k_w1 test_files/test_02_a30k_p20k_w2 test_files/test_02_a30k_p20k_w3 test_files/test_02_a30k_p20k_w4 test_files/test_02_a30k_p20k_w5 test_files/test_02_a30k_p20k_w6
+
+run_only_mpi:
+		mpirun $(MPIRUN_FLAGS) ./energy_storms_mpi 20000 test_files/test_02_a30k_p20k_w1 test_files/test_02_a30k_p20k_w2 test_files/test_02_a30k_p20k_w3 test_files/test_02_a30k_p20k_w4 test_files/test_02_a30k_p20k_w5 test_files/test_02_a30k_p20k_w6
 
 run_cuda:
 		srun -N 1 -n 1 ./energy_storms_cuda 20000 test_files/test_02_a30k_p20k_w1 test_files/test_02_a30k_p20k_w2 test_files/test_02_a30k_p20k_w3 test_files/test_02_a30k_p20k_w4 test_files/test_02_a30k_p20k_w5 test_files/test_02_a30k_p20k_w6

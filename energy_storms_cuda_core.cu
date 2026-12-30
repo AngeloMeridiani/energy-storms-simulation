@@ -28,6 +28,7 @@ __global__ void update_kernel( float * __restrict__ layer, int layer_size, const
     // Update the energy value for the cell
     int idx = blockDim.x * blockIdx.x + threadIdx.x;
     if (idx >= layer_size) return;
+    #pragma unroll
     for(int k = 0; k < storm_size; k++) {
         // Get impact energy (expressed in thousandths) 
         float energy = (float)storm_posval[k*2+1] * 1000;
@@ -161,17 +162,22 @@ void core(int layer_size, int num_storms, Storm *storms, float *maximum, int *po
         "Failed to allocate device partial_positions vector" 
     );
     /* 4. Storms simulation */
+    int max_storm_size = 0;
+    for ( i = 0; i < num_storms; i++) {
+        if (storms[i].size > max_storm_size) {
+            max_storm_size = storms[i].size;
+        }
+    }
     int* d_storm_posval = NULL;
+    CUDA_CHECK(
+        cudaMalloc((void**)&d_storm_posval, sizeof(int) * max_storm_size * 2),
+        "Failed to allocate storm particles"
+    );
     for( i=0; i<num_storms; i++) {
         /* 4.1. Add impacts energies to layer cells */
         /* For each particle */
-        // Alloco particelle su device
-        CUDA_CHECK( 
-            cudaMalloc((void**)&d_storm_posval, sizeof(int) * storms[i].size * 2), 
-            "Failed to allocate storm particles" 
-        );
-        CUDA_CHECK( 
-            cudaMemcpy(d_storm_posval, storms[i].posval, sizeof(int) * storms[i].size * 2, cudaMemcpyHostToDevice), 
+        CUDA_CHECK(
+            cudaMemcpy(d_storm_posval, storms[i].posval, sizeof(int) * storms[i].size * 2, cudaMemcpyHostToDevice),
             "Failed to copy storm particles"
         );
         blocksPerGrid = (layer_size + BLOCK_SIZE - 1) / BLOCK_SIZE;
@@ -188,7 +194,10 @@ void core(int layer_size, int num_storms, Storm *storms, float *maximum, int *po
         }
         /* 4.2. Energy relaxation between storms */
         /* 4.2.1. Copy values to the ancillary array */
-        cudaMemcpy(d_layer_copy, d_layer, size, cudaMemcpyDeviceToDevice);
+        CUDA_CHECK(
+            cudaMemcpy(d_layer_copy, d_layer, size, cudaMemcpyDeviceToDevice),
+            "Failed to copy layer copy"
+        );
         /* 4.2.2. Update h_layer using the ancillary values.
                   Skip updating the first and last positions */
         blocksPerGrid = (layer_size-2 + BLOCK_SIZE - 1) / BLOCK_SIZE;
@@ -228,8 +237,8 @@ void core(int layer_size, int num_storms, Storm *storms, float *maximum, int *po
             fprintf(stderr, "Failed to launch reduce kernel (error code: %d -> %s)!\n", err, cudaGetErrorString(err));
             exit(EXIT_FAILURE);
         }
-        cudaFree(d_storm_posval);
     }
+    cudaFree(d_storm_posval);
     CUDA_CHECK(
         cudaMemcpy(maximum, d_maximum, num_storms*sizeof(float), cudaMemcpyDeviceToHost), 
         "Failed to copy device maximum vector to host maximum vector"
